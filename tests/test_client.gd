@@ -25,7 +25,7 @@ func add_client(width: int):
 	var client = RoomScene.instantiate()
 	if test_mobile:
 		var frame := SubViewport.new()
-		frame.size = Vector2i(width, 760)
+		frame.size = Vector2i(width, 510 if width == 320 else 740)
 		frame.disable_3d = true
 		root.add_child(frame)
 		frame.add_child(client)
@@ -38,6 +38,16 @@ func visible_width(node: Node, limit: float) -> void:
 		check(node.get_global_rect().end.x <= limit + 1.0, "Contrôle hors écran à %d px : %s (%s)" % [int(limit), node.name, node.get_global_rect()])
 	for child in node.get_children():
 		visible_width(child, limit)
+
+func assert_full_screen(client: Control) -> void:
+	var size_px: Vector2i = client.get_viewport().size
+	check(client.get_node_or_null("EcranFixe") != null or client.find_child("EcranFixe", true, false) != null, "Le salon mobile utilise un écran fixe.")
+	check(not is_instance_valid(client.scroll), "Il ne doit exister aucun défilement dans le salon mobile.")
+	for control in client.page.find_children("*", "Control", true, false):
+		if control.is_visible_in_tree() and not control is ScrollBar:
+			var rect: Rect2 = control.get_global_rect()
+			check(rect.position.y >= -1.0 and rect.end.y <= float(size_px.y) + 1.0, "Contrôle hors écran à %d px : %s (%s)" % [size_px.y, control.name, rect])
+	visible_width(client.page, size_px.x)
 
 func exercise() -> void:
 	var a = add_client(320)
@@ -67,13 +77,22 @@ func exercise() -> void:
 		await process_frame
 		check(a.board_panels[0].visible and not a.board_panels[1].visible, "La préparation n’affiche que notre grille.")
 		check(b.board_panels[1].visible and not b.board_panels[0].visible, "L’invité ne voit que sa propre grille.")
-		visible_width(a.page, 320)
-		visible_width(b.page, 390)
+		assert_full_screen(a)
+		assert_full_screen(b)
+		var orientation = a.page.find_child("TournerBateau", true, false)
+		var ready = a.page.find_child("BoutonPret", true, false)
+		check(orientation != null and ready != null and ready.disabled, "Orientation et Prêt sont visibles sans défiler.")
+		orientation.pressed.emit()
+		check(bool(a.editors[0].vertical), "Le bateau peut tourner sans masquer le plateau.")
+		a.page.find_child("TournerBateau", true, false).pressed.emit()
 	for client in [a, b]:
 		var camp: int = client.local_team()
 		for row in range(1, 8):
 			check(int(client.editors[camp].index) == row - 1, "Le bouton Placer passe automatiquement au prochain bateau.")
-			client.room_place("A" + str(row))
+			if test_mobile:
+				client.room_click(Vector2i(0, row - 1), camp)
+			else:
+				client.room_place("A" + str(row))
 			if not await wait_for(func(): return not client.waiting and client.game.data.teams[camp].fleet.size() == row, "Le bateau doit apparaître sur l’écran de son équipe."):
 				quit(1)
 				return
@@ -96,8 +115,8 @@ func exercise() -> void:
 		a.room_click(Vector2i(1, 2), 1)
 		check(a.selected_shot == "B3" and a.last_attack.is_empty() and not a.waiting, "Un toucher sélectionne B3 sans dépenser le tir.")
 		check(a.shot_button.text == "Tirer B3" and not a.shot_button.disabled, "Le bouton affiche la bonne case.")
-		visible_width(a.page, 320)
-		visible_width(b.page, 390)
+		assert_full_screen(a)
+		assert_full_screen(b)
 		a.shot_button.pressed.emit()
 	else:
 		a.room_fire("B3")
@@ -108,5 +127,5 @@ func exercise() -> void:
 	if not failed:
 		print("Écrans Godot : création, placement, tir B3 et main passée à l’adversaire.")
 		if test_mobile:
-			print("Mobile 320 et 390 px : boutons 48 px, un seul plateau, aucun débordement, confirmation du tir.")
+			print("Mobile 320 × 510 et 390 × 740 : placement des 7 bateaux, rotation, Prêt et tir sur un écran fixe, aucun débordement.")
 	quit(1 if failed else 0)

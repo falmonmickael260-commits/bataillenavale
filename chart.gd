@@ -20,6 +20,7 @@ var impact_results: Array = []
 var flight_time := 0.0
 var masked_cells: Array = []
 var compact_height := 0
+var fixed_square := false
 var last_cells: Array = []
 
 func _ready() -> void:
@@ -30,7 +31,11 @@ func _ready() -> void:
 	resized.connect(queue_redraw)
 
 func plot() -> Rect2:
-	return Rect2(31, 26, size.x - 42, size.y - 36)
+	var canvas := Rect2(31, 26, maxf(1, size.x - 42), maxf(1, size.y - 36))
+	if fixed_square:
+		var side := minf(canvas.size.x, canvas.size.y)
+		return Rect2(canvas.get_center() - Vector2.ONE * side * 0.5, Vector2.ONE * side)
+	return canvas
 
 func cell_rect(cell: Vector2i) -> Rect2:
 	var grid = plot()
@@ -75,12 +80,12 @@ func _draw() -> void:
 		var top = grid.position + Vector2(x * step.x, 0)
 		draw_line(top, top + Vector2(0, grid.size.y), Color("#a3cbc760") if x % 5 == 0 else Color("#91b7bb42"))
 		if x < game.board_size.x:
-			centered(game.letters[x], Vector2(top.x + step.x * 0.5, 13), accent if x == hover.x else INK, 10)
+			centered(game.letters[x], Vector2(top.x + step.x * 0.5, grid.position.y - 13), accent if x == hover.x else INK, 10)
 	for y in range(game.board_size.y + 1):
 		var left = grid.position + Vector2(0, y * step.y)
 		draw_line(left, left + Vector2(grid.size.x, 0), Color("#a3cbc760") if y % 5 == 0 else Color("#91b7bb42"))
 		if y < game.board_size.y:
-			centered("%02d" % (y + 1), Vector2(15, left.y + step.y * 0.5), accent if y == hover.y else INK, 10)
+			centered("%02d" % (y + 1), Vector2(grid.position.x - 16, left.y + step.y * 0.5), accent if y == hover.y else INK, 10)
 	if hover.x >= 0 and interactive:
 		draw_rect(cell_rect(hover).grow(-1), accent, false, 1.5)
 
