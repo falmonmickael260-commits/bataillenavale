@@ -141,7 +141,6 @@ func button(parent: Control, caption: String, action: Callable, strong: bool = f
 	if mobile_layout:
 		node.custom_minimum_size.y = 48
 		node.add_theme_font_size_override("font_size", 17)
-		node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if strong:
 		var radius := 13 if mobile_layout else 5
 		node.add_theme_stylebox_override("normal", style(Color("#184b52"), Color("#123e43"), radius, 9))
@@ -267,7 +266,7 @@ func refresh() -> void:
 func build_header(show_banner: bool = true) -> void:
 	var top = stack(page, 8, true)
 	if mobile_layout:
-		var brand = text(top, "Bataille navale", 20, TEAL, SERIF, true)
+		var brand = text(top, "Salons privés" if game.competitive else "Bataille navale", 20, TEAL, SERIF, true)
 		brand.size_flags_horizontal = SIZE_EXPAND_FILL
 	else:
 		text(top, "TABLE DE NAVIGATION", 12, TEAL, MONO)

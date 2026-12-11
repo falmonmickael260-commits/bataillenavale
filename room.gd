@@ -275,7 +275,7 @@ func refresh() -> void:
 	scroll.add_child(margin)
 	page = stack(margin, 10 if mobile_layout else 12)
 	build_header(room_state.is_empty() or not mobile_layout)
-	if not mobile_layout or room_state.is_empty():
+	if not mobile_layout:
 		var navigation = stack(page, 8, not narrow)
 		button(navigation, "Mode arbitre", leave_room)
 		if not room_state.is_empty():
@@ -284,6 +284,8 @@ func refresh() -> void:
 		text(page, hint, 13, COPPER, SANS, true)
 	if room_state.is_empty():
 		build_lobby()
+		if mobile_layout:
+			button(page, "Mode arbitre", leave_room)
 	else:
 		build_roster()
 		if session.is_empty() or not socket or socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
@@ -317,18 +319,22 @@ func build_fixed_match() -> void:
 	page.name = "EcranFixe"
 	var connected := socket != null and socket.get_ready_state() == WebSocketPeer.STATE_OPEN
 	var stage: String = game.data.stage
-	var top = stack(page, 6, true)
+	var top = stack(page, 5, true)
 	var back = button(top, "‹", leave_room)
-	back.custom_minimum_size.x = 48
+	back.custom_minimum_size.x = 40
 	back.tooltip_text = "Retour à l’accueil"
-	var code_label = text(top, "Code " + str(room_state.code), 19, TEAL, MONO, true)
+	var code_label = text(top, str(room_state.code), 19, TEAL, MONO)
+	code_label.tooltip_text = "Code du salon"
 	code_label.size_flags_horizontal = SIZE_EXPAND_FILL
-	button(top, "Copier", copy_room_code)
+	var copy = button(top, "Copier", copy_room_code)
+	copy.tooltip_text = "Copier le code du salon"
 	var journal = button(top, "Infos", show_room_info)
 	journal.tooltip_text = "Équipes et journal de bord"
 	sound_button = button(top, sound_caption(), toggle_sound)
-	sound_button.custom_minimum_size.x = 48
+	sound_button.custom_minimum_size.x = 44
 	sound_button.tooltip_text = "Activer ou couper le son"
+	for control in [copy, journal, sound_button]:
+		control.add_theme_font_size_override("font_size", 14)
 	var note := stage_caption(stage, connected)
 	var message = text(page, note, 16, TEAL if connected else COPPER, SANS, true)
 	message.name = "EtatSalon"
