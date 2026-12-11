@@ -119,8 +119,8 @@ func join_or_create(create: bool) -> void:
 		hint = "Saisis ton pseudo."
 		refresh()
 		return
-	if not create and code_field.strip_edges().length() != 6:
-		hint = "Le code du salon contient six caractères."
+	if not create and code_field.strip_edges().length() != Rules.ROOM_CODE_LENGTH:
+		hint = "Le code du salon contient quatre caractères."
 		refresh()
 		return
 	if not session.is_empty():
@@ -300,8 +300,8 @@ func build_lobby() -> void:
 	var create_button = button(create_row, "Créer un salon", join_or_create.bind(true), true)
 	create_button.disabled = waiting
 	var row = stack(card, 6, true)
-	var code = line(row, "Code de six caractères", code_field)
-	code.max_length = 6
+	var code = line(row, "Code de quatre caractères", code_field)
+	code.max_length = Rules.ROOM_CODE_LENGTH
 	code.text_changed.connect(func(value): code_field = value)
 	code.text_submitted.connect(func(_value): join_or_create(false))
 	var join_button = button(row, "Rejoindre", join_or_create.bind(false), true)

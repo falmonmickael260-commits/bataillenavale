@@ -10,7 +10,7 @@ Pour produire une version navigateur, installe les modèles d’exportation de t
 
 ## Salons privés : 1 contre 1 ou 2 contre 2
 
-**Jouer en ligne** ouvre un mode séparé de la table d’arbitrage. Choisis le mode à la création du salon, puis partage son code à six caractères. Les autres sélectionnent une équipe et rejoignent le salon avec leur pseudo. La grille va de **A1 à M13**. Les deux coéquipiers voient et placent ensemble leur flotte de **sept bateaux** (2, 2, 3, 4, 4, 7 et 8 cases). L’écran permet de choisir le bateau, la position et l’orientation.
+**Jouer en ligne** ouvre un mode séparé de la table d’arbitrage. Choisis le mode à la création du salon, puis partage son code à quatre caractères. Les autres sélectionnent une équipe et rejoignent le salon avec leur pseudo. La grille va de **A1 à M13**. Les deux coéquipiers voient et placent ensemble leur flotte de **sept bateaux** (2, 2, 3, 4, 4, 7 et 8 cases). L’écran permet de choisir le bateau, la position et l’orientation.
 
 Les salons se jouent **sans bonus ni malus**. Une fois la flotte placée, chaque joueur clique sur **Prêt** ; la partie démarre automatiquement quand tout le monde est prêt et connecté. **Un seul tir par tour, même après un touché ou un coulé**, comme dans la [notice Hasbro](https://instructions.hasbro.com/api/download/A3264_fr-fr_battleship-classic-board-game-strategy-game.pdf). En 2 contre 2, les coéquipiers alternent à chaque prise de main. Le serveur calcule les résultats et ne transmet pas les positions non révélées de la flotte adverse. Tous les joueurs voient le projectile et son impact. Les salons sont en mémoire : un redémarrage du serveur les ferme, comme une heure sans activité. En cas de coupure, rouvrir le même salon dans le même onglet permet de reprendre.
 

@@ -68,13 +68,14 @@ async def prepare(uri, mode):
     host = players[0]
     await host.request("create", name="Hôte A", mode=mode, team="A")
     session = await host.receive("session")
-    assert len(session["code"]) == 6 and len(session["token"]) == 48
+    assert len(session["code"]) == 4 and len(session["token"]) == 48
     await sync([host], 0)
     await host.error("ready", "sept bateaux", rev=host.state["rev"])
     for i, p in enumerate(players[1:], 1):
         if i == 1:
-            await p.error("join", "aucun salon", name="B1", code="IIIIII", team="B")
-        await p.request("join", name=f'Joueur {i}', code=session["code"], team="A" if i % 2 == 0 else "B")
+            await p.error("join", "quatre caractères", name="B1", code=session["code"] + "ZZ", team="B")
+            await p.error("join", "aucun salon", name="B1", code="IIII", team="B")
+        await p.request("join", name=f'Joueur {i}', code=session["code"].lower(), team="A" if i % 2 == 0 else "B")
         await p.receive("session")
         await sync(players[:i + 1], i + 1)
     assert host.state["team_limit"] == limit

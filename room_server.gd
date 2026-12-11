@@ -94,9 +94,9 @@ func clean_text(req: Dictionary, key: String, limit: int) -> String:
 func new_code() -> String:
 	for _attempt in range(12):
 		var code := ""
-		for value in crypto.generate_random_bytes(6):
+		for value in crypto.generate_random_bytes(Rules.ROOM_CODE_LENGTH):
 			code += ALPHABET[value % ALPHABET.length()]
-		if code.length() == 6 and not rooms.has(code):
+		if code.length() == Rules.ROOM_CODE_LENGTH and not rooms.has(code):
 			return code
 	return ""
 
@@ -170,7 +170,7 @@ func handle(id: int, req: Dictionary, now: int) -> void:
 	var action := clean_text(req, "action", 20)
 	if p.room.is_empty():
 		if action == "resume":
-			var code := clean_text(req, "code", 6).to_upper()
+			var code := clean_text(req, "code", Rules.ROOM_CODE_LENGTH + 1).to_upper()
 			var token := clean_text(req, "token", 48)
 			if not rooms.has(code) or token.length() != 48:
 				send_error(id, "Impossible de retrouver ce salon.")
@@ -196,7 +196,10 @@ func handle(id: int, req: Dictionary, now: int) -> void:
 		if name.is_empty():
 			send_error(id, "Choisis ton pseudo.")
 			return
-		var code := clean_text(req, "code", 6).to_upper()
+		var code := clean_text(req, "code", Rules.ROOM_CODE_LENGTH + 1).to_upper()
+		if action == "join" and code.length() != Rules.ROOM_CODE_LENGTH:
+			send_error(id, "Le code du salon contient quatre caractères.")
+			return
 		if action == "create":
 			code = new_code()
 			if rooms.size() >= ROOM_LIMIT or code.is_empty():

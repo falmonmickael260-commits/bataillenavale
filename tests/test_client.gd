@@ -31,6 +31,7 @@ func exercise() -> void:
 	if not await wait_for(func(): return not a.room_state.is_empty(), "Le bouton Créer ouvre un salon."):
 		quit(1)
 		return
+	check(str(a.room_state.code).length() == 4, "Le code créé doit avoir exactement quatre caractères.")
 	b.nickname = "Test Invité"
 	b.code_field = str(a.room_state.code)
 	b.join_or_create(false)

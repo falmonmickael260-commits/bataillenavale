@@ -4,6 +4,7 @@ const LETTERS = "ABCDEFGHIJKLMNO"
 const FLEET = [2, 2, 3, 4, 4, 7, 7, 8]
 const ROOM_FLEET = [2, 2, 3, 4, 4, 7, 8]
 const ROOM_SIZE = Vector2i(13, 13)
+const ROOM_CODE_LENGTH = 4
 const BONUS = ["Deux tours sautés", "Carré de 10 × 10", "Sonar", "Bouclier", "Tir en croix", "Bonus surprise"]
 const MALUS = ["Bisou à la mule", "Deux tours sautés", "Offrir destiné à la mule", "Indice à l’adversaire", "Zone interdite"]
 const DESCRIPTIONS = {
