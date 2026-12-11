@@ -19,10 +19,11 @@ var flight_cells: Array = []
 var impact_results: Array = []
 var flight_time := 0.0
 var masked_cells: Array = []
+var compact_height := 0
 var last_cells: Array = []
 
 func _ready() -> void:
-	custom_minimum_size.y = 420
+	custom_minimum_size.y = compact_height if compact_height > 0 else 420
 	size_flags_horizontal = SIZE_EXPAND_FILL
 	mouse_default_cursor_shape = CURSOR_CROSS if interactive else CURSOR_ARROW
 	mouse_exited.connect(_clear_hover)
@@ -37,6 +38,8 @@ func cell_rect(cell: Vector2i) -> Rect2:
 	return Rect2(grid.position + Vector2(cell) * step, step)
 
 func centered(text: String, center: Vector2, color: Color, font_size: int = 12) -> void:
+	if compact_height > 0:
+		font_size = maxi(12, font_size)
 	var width = MONO.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	draw_string(MONO, center + Vector2(-width * 0.5, font_size * 0.34), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
 

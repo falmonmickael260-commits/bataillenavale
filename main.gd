@@ -36,6 +36,12 @@ var charts: Array = []
 var notices: Array = []
 var main_notice: Label
 var narrow := false
+var mobile_layout := false
+var layout_width := 1280
+var safe_top := 0
+var safe_bottom := 0
+var layout_key := ""
+var local_table_open := false
 var previous_stage := ""
 var resize_ready := false
 var firing := false
@@ -55,8 +61,33 @@ func _ready() -> void:
 	refresh()
 	resized.connect(on_resize)
 
+func update_layout() -> bool:
+	layout_width = maxi(1, roundi(size.x))
+	var touch := OS.has_feature("mobile")
+	safe_top = 0
+	safe_bottom = 0
+	if OS.has_feature("web"):
+		var metrics = JavaScriptBridge.eval("window.navalViewport ? window.navalViewport() : JSON.stringify([innerWidth, 0, 0, false])", true)
+		var values = JSON.parse_string(metrics) if metrics is String else null
+		if values is Array and values.size() == 4:
+			layout_width = maxi(1, int(values[0]))
+			safe_top = maxi(0, int(values[1]))
+			safe_bottom = maxi(0, int(values[2]))
+			touch = bool(values[3])
+			# Godot's canvas can have more physical pixels than its CSS width.
+			var window := get_window()
+			var density := clampf(float(window.size.x) / layout_width, 1.0, 4.0)
+			if absf(window.content_scale_factor - density) > 0.02:
+				window.content_scale_factor = density
+	narrow = layout_width < 860
+	mobile_layout = layout_width < 640 or (touch and layout_width < 940)
+	var next_key := "%s/%s/%d/%d/%d" % [narrow, mobile_layout, floori(layout_width / 18.0) if mobile_layout else 0, safe_top, safe_bottom]
+	var changed := next_key != layout_key
+	layout_key = next_key
+	return changed
+
 func on_resize() -> void:
-	if not firing and (not resize_ready or narrow != (size.x < 860)):
+	if not firing and (update_layout() or not resize_ready):
 		refresh()
 
 func style(fill: Color, stroke: Color = Color.TRANSPARENT, radius: int = 7, padding: int = 8) -> StyleBoxFlat:
@@ -96,7 +127,7 @@ func text(parent: Control, content: String, font_size: int = 14, color: Color = 
 	var label = Label.new()
 	label.text = content
 	label.add_theme_font_override("font", font)
-	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_font_size_override("font_size", maxi(16, font_size) if mobile_layout else font_size)
 	label.add_theme_color_override("font_color", color)
 	if wrap:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -107,10 +138,15 @@ func button(parent: Control, caption: String, action: Callable, strong: bool = f
 	var node = Button.new()
 	node.text = caption
 	node.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if mobile_layout:
+		node.custom_minimum_size.y = 48
+		node.add_theme_font_size_override("font_size", 17)
+		node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if strong:
-		node.add_theme_stylebox_override("normal", style(Color("#184b52"), Color("#123e43"), 5, 9))
-		node.add_theme_stylebox_override("hover", style(TEAL, Color("#123e43"), 5, 9))
-		node.add_theme_stylebox_override("pressed", style(Color("#123c43"), Color("#123e43"), 5, 9))
+		var radius := 13 if mobile_layout else 5
+		node.add_theme_stylebox_override("normal", style(Color("#184b52"), Color("#123e43"), radius, 9))
+		node.add_theme_stylebox_override("hover", style(TEAL, Color("#123e43"), radius, 9))
+		node.add_theme_stylebox_override("pressed", style(Color("#123c43"), Color("#123e43"), radius, 9))
 		for key in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
 			node.add_theme_color_override(key, Color("#fff9e8"))
 	node.pressed.connect(action)
@@ -125,7 +161,7 @@ func stack(parent: Control, gap: int, horizontal: bool = false) -> BoxContainer:
 
 func panel(parent: Control, fill: Color = CARD, stroke: Color = BORDER, margin: int = 12) -> VBoxContainer:
 	var plate = PanelContainer.new()
-	plate.add_theme_stylebox_override("panel", style(fill, stroke, 8, margin))
+	plate.add_theme_stylebox_override("panel", style(fill, stroke, 14 if mobile_layout else 8, margin))
 	plate.size_flags_horizontal = SIZE_EXPAND_FILL
 	parent.add_child(plate)
 	return stack(plate, 8)
@@ -141,7 +177,10 @@ func line(parent: Control, placeholder: String, value: String = "") -> LineEdit:
 	field.text = value
 	field.max_length = 40
 	field.size_flags_horizontal = SIZE_EXPAND_FILL
-	field.custom_minimum_size.x = 62
+	field.custom_minimum_size.x = 48 if mobile_layout else 62
+	if mobile_layout:
+		field.custom_minimum_size.y = 48
+		field.add_theme_font_size_override("font_size", 18)
 	parent.add_child(field)
 	return field
 
@@ -149,6 +188,11 @@ func options(parent: Control, entries: Array, selected: int = 0) -> OptionButton
 	var field = OptionButton.new()
 	field.size_flags_horizontal = SIZE_EXPAND_FILL
 	field.fit_to_longest_item = false
+	if mobile_layout:
+		field.custom_minimum_size.y = 48
+		field.add_theme_font_size_override("font_size", 17)
+		field.get_popup().add_theme_font_size_override("font_size", 17)
+		field.get_popup().add_theme_constant_override("v_separation", 20)
 	field.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	for entry in entries:
 		field.add_item(str(entry))
@@ -162,7 +206,7 @@ func refresh() -> void:
 		scroll_position = 0
 		previous_stage = game.data.stage
 	resize_ready = true
-	narrow = size.x < 860
+	update_layout()
 	for child in get_children():
 		if child != player_audio:
 			remove_child(child)
@@ -185,11 +229,20 @@ func refresh() -> void:
 	var gutter = 12 if narrow else maxi(24, int((size.x - 1320) / 2.0))
 	margin.add_theme_constant_override("margin_left", gutter)
 	margin.add_theme_constant_override("margin_right", gutter)
-	margin.add_theme_constant_override("margin_top", 12)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_top", 12 + safe_top)
+	margin.add_theme_constant_override("margin_bottom", 20 + safe_bottom)
 	scroll.add_child(margin)
 	page = stack(margin, 12)
 	build_header()
+	if mobile_layout and not local_table_open:
+		var home = panel(page, CARD, BORDER, 14)
+		text(home, "Choisis ta partie", 26, INK, SERIF, true)
+		text(home, "Un duel ou un 2 contre 2. Invite tes amis avec un code.", 17, MUTED, SANS, true)
+		button(home, "Jouer en ligne", open_room, true).custom_minimum_size.y = 56
+		button(home, "Mode arbitre sur cet écran", func():
+			local_table_open = true
+			refresh())
+		return
 	var invite = panel(page, Color("#dce8df"), Color("#b5c8bb"), 10)
 	var online = stack(invite, 8, not narrow)
 	text(online, "Salon privé · 1 contre 1 ou 2 contre 2", 19, INK, SERIF)
@@ -211,14 +264,20 @@ func refresh() -> void:
 	button(footer, "Nouvelle partie", confirm_reset)
 	scroll.set_deferred("scroll_vertical", scroll_position)
 
-func build_header() -> void:
+func build_header(show_banner: bool = true) -> void:
 	var top = stack(page, 8, true)
-	text(top, "TABLE DE NAVIGATION", 12, TEAL, MONO)
-	spacer(top)
-	sound_button = button(top, "Son activé" if sound_enabled else "Son coupé", toggle_sound)
-	button(top, "Règles du jeu", show_rules)
+	if mobile_layout:
+		var brand = text(top, "Bataille navale", 20, TEAL, SERIF, true)
+		brand.size_flags_horizontal = SIZE_EXPAND_FILL
+	else:
+		text(top, "TABLE DE NAVIGATION", 12, TEAL, MONO)
+		spacer(top)
+	sound_button = button(top, sound_caption(), toggle_sound)
+	button(top, "Règles" if mobile_layout else "Règles du jeu", show_rules)
+	if not show_banner:
+		return
 	var banner = Control.new()
-	banner.custom_minimum_size.y = 148 if narrow else 172
+	banner.custom_minimum_size.y = 128 if mobile_layout else (148 if narrow else 172)
 	banner.clip_contents = true
 	page.add_child(banner)
 	var picture = TextureRect.new()
@@ -240,12 +299,14 @@ func build_header() -> void:
 	banner.add_child(shade)
 	shade.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	var caption = VBoxContainer.new()
-	caption.position = Vector2(17, 26) if narrow else Vector2(30, 28)
+	caption.position = Vector2(16, 17) if mobile_layout else (Vector2(17, 26) if narrow else Vector2(30, 28))
 	caption.add_theme_constant_override("separation", 8)
 	banner.add_child(caption)
-	text(caption, "SALON PRIVÉ · DUEL OU ÉQUIPES" if game.competitive else "MAÎTRE DU JEU", 11, Color("#f4cd90"), MONO)
-	text(caption, "Bataille navale", 31 if narrow else 52, Color("#fff6e3"), SERIF)
-	text(caption, "Grilles de A à %s · Lignes 01 à %02d" % [game.letters[-1], game.board_size.y], 11 if narrow else 13, Color("#e0ece9"), MONO)
+	var eyebrow := "SALON PRIVÉ · DUEL OU ÉQUIPES" if game.competitive else ("JEU EN LIGNE" if mobile_layout and not local_table_open else "MAÎTRE DU JEU")
+	text(caption, "DUEL · ÉQUIPES" if game.competitive and mobile_layout else eyebrow, 11, Color("#f4cd90"), MONO)
+	text(caption, "Bataille navale", 29 if mobile_layout else (31 if narrow else 52), Color("#fff6e3"), SERIF)
+	var dimensions := "13 × 13 · 7 bateaux" if mobile_layout and (game.competitive or not local_table_open) else "Grilles de A à %s · Lignes 01 à %02d" % [game.letters[-1], game.board_size.y]
+	text(caption, dimensions, 11 if narrow else 13, Color("#e0ece9"), MONO)
 
 func build_phase() -> void:
 	var phase = panel(page, Color("#dce8df"), Color("#b5c8bb"), 10)
@@ -500,11 +561,16 @@ func build_fire_console() -> void:
 	text(command, instruction, 12, MUTED, SANS, true)
 	main_notice = text(command, game.status, 12, COPPER if game.error else TEAL, SANS, true)
 
+func sound_caption() -> String:
+	if mobile_layout:
+		return "♪" if sound_enabled else "Son off"
+	return "Son activé" if sound_enabled else "Son coupé"
+
 func toggle_sound() -> void:
 	sound_enabled = not sound_enabled
 	if not sound_enabled:
 		player_audio.stop()
-	sound_button.text = "Son activé" if sound_enabled else "Son coupé"
+	sound_button.text = sound_caption()
 
 func play_sound(stream: AudioStream) -> void:
 	if sound_enabled:

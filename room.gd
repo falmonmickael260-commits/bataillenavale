@@ -18,7 +18,13 @@ var code_field := ""
 var endpoint := ""
 var preferred_team := 0
 var lobby_mode := 0
-var side: Chart
+var active_board := -1
+var board_panels: Array[Control] = []
+var board_tabs: Array[Button] = []
+var selected_shot := ""
+var shot_button: Button
+var shot_hint: Label
+var show_mobile_log := false
 
 func _ready() -> void:
 	game = Rules.new(false, true)
@@ -162,6 +168,7 @@ func read_view(message: Dictionary) -> void:
 	var live: bool = not room_state.is_empty() and game.data.stage == "play" and charts.size() == 2
 	if fresh:
 		attack_seen = int(attack.rev)
+		selected_shot = ""
 		if live:
 			play_room_attack(message, attack)
 			return
@@ -179,6 +186,8 @@ func play_room_attack(message: Dictionary, attack: Dictionary) -> void:
 		positions.append(game.pos(cell))
 	var target := 1 - int(attack.actor)
 	var chart = charts[target]
+	if mobile_layout:
+		select_mobile_board(target)
 	if narrow:
 		scroll.ensure_control_visible(chart)
 	play_sound(LAUNCH_SOUND)
@@ -226,15 +235,22 @@ func refresh() -> void:
 	var scroll_position = scroll.scroll_vertical if is_instance_valid(scroll) else 0
 	if not room_state.is_empty() and previous_stage != game.data.stage:
 		scroll_position = 0
+		active_board = local_team() if game.data.stage == "setup" else 1 - local_team()
+		if game.data.stage == "finished" and not last_attack.is_empty():
+			active_board = int(last_attack.target)
 		previous_stage = game.data.stage
 	resize_ready = true
-	narrow = size.x < 860
+	update_layout()
+	var dock_visible: bool = mobile_layout and not room_state.is_empty() and game.data.stage != "finished" and socket != null and socket.get_ready_state() == WebSocketPeer.STATE_OPEN
 	for child in get_children():
 		if child != player_audio:
 			remove_child(child)
 			child.queue_free()
 	charts.clear()
-	side = null
+	board_panels.clear()
+	board_tabs.clear()
+	shot_button = null
+	shot_hint = null
 	var background := ColorRect.new()
 	background.color = PAPER
 	background.mouse_filter = MOUSE_FILTER_IGNORE
@@ -245,20 +261,23 @@ func refresh() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
 	scroll.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	if dock_visible:
+		scroll.offset_bottom = -(72 + safe_bottom)
 	var margin := MarginContainer.new()
 	margin.size_flags_horizontal = SIZE_EXPAND_FILL
 	var gutter := 12 if narrow else maxi(24, int((size.x - 1320) / 2.0))
 	for edge in ["left", "right"]:
 		margin.add_theme_constant_override("margin_" + edge, gutter)
-	margin.add_theme_constant_override("margin_top", 12)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_top", 10 + safe_top)
+	margin.add_theme_constant_override("margin_bottom", 16 + (0 if dock_visible else safe_bottom))
 	scroll.add_child(margin)
-	page = stack(margin, 12)
-	build_header()
-	var navigation = stack(page, 8, not narrow)
-	button(navigation, "← Retour au mode arbitre", leave_room)
-	if not room_state.is_empty():
-		text(navigation, "13 × 13 · 7 BATEAUX PAR CAMP", 11, TEAL, MONO)
+	page = stack(margin, 10 if mobile_layout else 12)
+	build_header(room_state.is_empty() or not mobile_layout)
+	if not mobile_layout or room_state.is_empty():
+		var navigation = stack(page, 8, not narrow)
+		button(navigation, "← Accueil" if mobile_layout else "← Retour au mode arbitre", leave_room)
+		if not room_state.is_empty():
+			text(navigation, "13 × 13 · 7 BATEAUX PAR CAMP", 11, TEAL, MONO)
 	if not hint.is_empty():
 		text(page, hint, 13, COPPER, SANS, true)
 	if room_state.is_empty():
@@ -276,18 +295,34 @@ func refresh() -> void:
 			build_setup()
 		else:
 			build_combat()
-		var boards = stack(page, 13, not narrow)
+		if mobile_layout and game.data.stage != "setup":
+			build_board_tabs()
+		var boards = stack(page, 13, not narrow and not mobile_layout)
 		for index in range(2):
 			build_room_camp(boards, index)
-		text(page, "X Bateau     × Touché     · À l’eau", 12, MUTED, MONO, true)
+		if mobile_layout:
+			if game.data.stage == "setup" or active_board < 0:
+				active_board = local_team()
+			select_mobile_board(active_board)
+			if dock_visible:
+				build_mobile_dock()
+		else:
+			text(page, "X Bateau     × Touché     · À l’eau", 12, MUTED, MONO, true)
 		if game.data.stage != "setup":
-			build_log()
+			if mobile_layout:
+				button(page, "Masquer le journal" if show_mobile_log else "Voir le journal des tirs", func():
+					show_mobile_log = not show_mobile_log
+					refresh())
+			if not mobile_layout or show_mobile_log:
+				build_log()
+		if mobile_layout:
+			button(page, "← Revenir à l’accueil", leave_room)
 	scroll.set_deferred("scroll_vertical", scroll_position)
 
 func build_lobby() -> void:
 	var card = panel(page)
-	text(card, "Crée ou rejoins un salon", 25, INK, SERIF, true)
-	text(card, "Duel 1 contre 1 ou match 2 contre 2. Chaque équipe choisit où placer ses sept bateaux sans que l’autre voie sa flotte.", 14, MUTED, SANS, true)
+	text(card, "Jouer entre amis" if mobile_layout else "Crée ou rejoins un salon", 28 if mobile_layout else 25, INK, SERIF, true)
+	text(card, "Crée une partie ou saisis le code d’un ami." if mobile_layout else "Duel 1 contre 1 ou match 2 contre 2. Chaque équipe place ses sept bateaux en secret.", 16 if mobile_layout else 14, MUTED, SANS, true)
 	var identity = stack(card, 6, not narrow)
 	var name_input = line(identity, "Ton pseudo", nickname)
 	name_input.max_length = 24
@@ -299,8 +334,8 @@ func build_lobby() -> void:
 	mode.item_selected.connect(func(value): lobby_mode = value)
 	var create_button = button(create_row, "Créer un salon", join_or_create.bind(true), true)
 	create_button.disabled = waiting
-	var row = stack(card, 6, true)
-	var code = line(row, "Code de quatre caractères", code_field)
+	var row = stack(card, 8, not mobile_layout)
+	var code = line(row, "Code du salon (4 caractères)" if mobile_layout else "Code de quatre caractères", code_field)
 	code.max_length = Rules.ROOM_CODE_LENGTH
 	code.text_changed.connect(func(value): code_field = value)
 	code.text_submitted.connect(func(_value): join_or_create(false))
@@ -313,17 +348,26 @@ func build_lobby() -> void:
 
 func build_roster() -> void:
 	var card = panel(page, Color("#dce8df"), Color("#b5c8bb"), 11)
-	var bar = stack(card, 6, not narrow)
-	text(bar, "Code " + str(room_state.code), 24, TEAL, MONO)
-	text(bar, "%d contre %d" % [room_state.team_limit, room_state.team_limit], 13, MUTED, MONO)
-	if not narrow:
-		spacer(bar)
-	button(bar, "Copier le code", copy_room_code)
-	var columns = stack(card, 9, not narrow)
+	var bar = stack(card, 6, mobile_layout or not narrow)
+	if mobile_layout:
+		var code_box = stack(bar, 0)
+		code_box.size_flags_horizontal = SIZE_EXPAND_FILL
+		text(code_box, "CODE DU SALON", 13, MUTED, MONO, true)
+		text(code_box, str(room_state.code), 32, TEAL, MONO)
+		button(bar, "Copier", copy_room_code)
+		if game.data.stage != "setup":
+			return
+	else:
+		text(bar, "Code " + str(room_state.code), 24, TEAL, MONO)
+		text(bar, "%d contre %d" % [room_state.team_limit, room_state.team_limit], 13, MUTED, MONO)
+		if not narrow:
+			spacer(bar)
+		button(bar, "Copier le code", copy_room_code)
+	var columns = stack(card, 9, mobile_layout or not narrow)
 	for index in range(2):
 		var roster = stack(columns, 4)
 		roster.size_flags_horizontal = SIZE_EXPAND_FILL
-		text(roster, Rules.camp(index) + (" · TON CAMP" if index == local_team() else ""), 15, TEAL if index == 0 else COPPER, MONO)
+		text(roster, ("Ton camp" if index == local_team() else "En face") if mobile_layout else Rules.camp(index) + (" · TON CAMP" if index == local_team() else ""), 15, TEAL if index == 0 else COPPER, MONO, mobile_layout)
 		var count := 0
 		for j in range(room_state.players.size()):
 			var teammate: Dictionary = room_state.players[j]
@@ -350,9 +394,9 @@ func build_setup() -> void:
 	var current: Dictionary = game.data.teams[camp]
 	var editor: Dictionary = editors[camp]
 	var card = panel(page)
-	text(card, "Prépare ta flotte", 23, INK, SERIF)
-	text(card, "Choisis un bateau et son orientation, puis clique sur ta carte ou saisis sa première case.", 13, MUTED, SANS, true)
-	var selector = stack(card, 6, true)
+	text(card, "Place tes bateaux" if mobile_layout else "Prépare ta flotte", 23, INK, SERIF)
+	text(card, "Choisis le bateau, puis touche sa première case." if mobile_layout else "Choisis un bateau et son orientation, puis clique sur ta carte ou saisis sa première case.", 13, MUTED, SANS, true)
+	var selector = stack(card, 6, not mobile_layout)
 	var labels := []
 	for i in range(game.fleet_sizes.size()):
 		var name := "Bateau %d · %d cases" % [i + 1, game.fleet_sizes[i]]
@@ -369,6 +413,13 @@ func build_setup() -> void:
 			editor.vertical = placement.orientation == "v"
 		refresh()
 	)
+	if mobile_layout:
+		var touch_actions = stack(card, 8, true)
+		var orientation = options(touch_actions, ["Horizontal", "Vertical"], 1 if editor.vertical else 0)
+		orientation.item_selected.connect(func(index): editor.vertical = index == 1)
+		if current.fleet.has(str(editor.index)):
+			button(touch_actions, "Retirer", func(): send_room("remove", {"index": editor.index}))
+		return
 	var actions = stack(card, 6, not narrow)
 	var row = stack(actions, 6, true) if narrow else actions
 	var cell = line(row, "Ex. B3")
@@ -422,7 +473,7 @@ func build_combat() -> void:
 		var active: Dictionary = room_state.players[who]
 		var title := "À toi de jouer" if can_act() else "Au tour de " + str(active.name)
 		text(card, title, 24, TEAL, SERIF, true)
-	if can_act():
+	if can_act() and not mobile_layout:
 		var actions = stack(card, 7, true)
 		var shot = line(actions, "Coordonnée · B3")
 		shot.max_length = 5
@@ -438,14 +489,20 @@ func build_room_camp(parent: Control, index: int) -> void:
 	var own := index == local_team()
 	var preparing: bool = game.data.stage == "setup"
 	var color := TEAL if index == 0 else COPPER
-	var box = panel(parent, CARD, color, 10)
-	text(box, Rules.camp(index) + (" · Ta flotte" if own else " · Adversaire"), 23, color, SERIF, true)
+	var box = panel(parent, CARD, color, 8 if mobile_layout else 10)
+	board_panels.append(box.get_parent())
+	if not mobile_layout:
+		text(box, Rules.camp(index) + (" · Ta flotte" if own else " · Adversaire"), 23, color, SERIF, true)
 	var counters: Dictionary = room_state.counts[index]
 	var number: int = game.fleet_sizes.size()
 	text(box, ("%d/%d bateaux placés" % [counters.fleet, number]) if preparing else ("%d/%d bateaux à flot" % [counters.afloat, number]), 11, color, MONO)
 	var chart = Chart.new()
 	chart.game = game
 	chart.camp_index = index
+	if mobile_layout:
+		chart.compact_height = clampi(layout_width - 44, 260, 440)
+		if not own and not selected_shot.is_empty():
+			chart.selection = [selected_shot]
 	chart.revealed = own
 	chart.interactive = (own and preparing) or (not own and game.data.stage == "play" and can_act())
 	chart.accent = Color("#93eee0") if index == 0 else Color("#ffcf90")
@@ -455,14 +512,23 @@ func build_room_camp(parent: Control, index: int) -> void:
 		chart.last_cells = last_attack.positions
 	box.add_child(chart)
 	charts.append(chart)
-	if own:
-		side = chart
 
 func room_click(cell: Vector2i, index: int) -> void:
 	if game.data.stage == "setup" and index == local_team():
 		room_place(game.coords(cell))
-	elif index != local_team():
-		room_fire(game.coords(cell))
+	elif index != local_team() and can_act():
+		if mobile_layout:
+			var target: String = game.coords(cell)
+			if game.data.teams[index].shots.has(target):
+				if is_instance_valid(shot_hint):
+					shot_hint.text = "Déjà visée"
+				return
+			selected_shot = target
+			charts[index].selection = [selected_shot]
+			charts[index].queue_redraw()
+			update_shot_button()
+		else:
+			room_fire(game.coords(cell))
 
 func room_hover(cell: Vector2i, index: int) -> void:
 	if game.data.stage != "setup" or index != local_team() or charts.size() <= index:
@@ -470,6 +536,66 @@ func room_hover(cell: Vector2i, index: int) -> void:
 	var editor: Dictionary = editors[index]
 	charts[index].selection = game.footprint("fleet", editor.index, cell, editor.vertical)
 	charts[index].queue_redraw()
+
+func build_board_tabs() -> void:
+	var row = stack(page, 8, true)
+	for index in range(2):
+		var tab = button(row, "Ta flotte" if index == local_team() else "Adversaire", func():
+			if not firing:
+				select_mobile_board(index)
+		)
+		tab.toggle_mode = true
+		tab.size_flags_horizontal = SIZE_EXPAND_FILL
+		tab.add_theme_stylebox_override("pressed", style(Color("#bddcce"), TEAL, 11, 9))
+		board_tabs.append(tab)
+
+func select_mobile_board(index: int) -> void:
+	active_board = index
+	for i in range(board_panels.size()):
+		board_panels[i].visible = i == index
+	for i in range(board_tabs.size()):
+		board_tabs[i].set_pressed_no_signal(i == index)
+	update_shot_button()
+
+func build_mobile_dock() -> void:
+	var dock = PanelContainer.new()
+	add_child(dock)
+	dock.add_theme_stylebox_override("panel", style(Color("#f8f6ee"), BORDER, 0, 0))
+	dock.set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE)
+	dock.offset_top = -(72 + safe_bottom)
+	dock.offset_bottom = 0
+	var inset = MarginContainer.new()
+	dock.add_child(inset)
+	inset.add_theme_constant_override("margin_left", 12)
+	inset.add_theme_constant_override("margin_right", 12)
+	inset.add_theme_constant_override("margin_top", 10)
+	inset.add_theme_constant_override("margin_bottom", 10 + safe_bottom)
+	var footer = stack(inset, 10, true)
+	if game.data.stage == "setup":
+		var fleet: Dictionary = game.data.teams[local_team()].fleet
+		var progress = text(footer, "%d/7 placés" % fleet.size(), 17, TEAL, MONO, true)
+		progress.size_flags_horizontal = SIZE_EXPAND_FILL
+		var ready_button = button(footer, "Annuler prêt" if room_state.self_ready else "Prêt", func(): send_room("ready"), true)
+		ready_button.size_flags_horizontal = SIZE_EXPAND_FILL
+		ready_button.disabled = not game.team_ready(game.data.teams[local_team()]) or waiting
+	else:
+		shot_hint = text(footer, "", 16, MUTED, SANS, true)
+		shot_hint.size_flags_horizontal = SIZE_EXPAND_FILL
+		shot_button = button(footer, "Tirer", func():
+			if not selected_shot.is_empty():
+				room_fire(selected_shot)
+				if waiting:
+					shot_button.disabled = true
+		, true)
+		shot_button.size_flags_horizontal = SIZE_EXPAND_FILL
+		update_shot_button()
+
+func update_shot_button() -> void:
+	if not is_instance_valid(shot_hint) or not is_instance_valid(shot_button):
+		return
+	shot_hint.text = ("Choisis une case" if selected_shot.is_empty() else "Cible : " + selected_shot) if can_act() else ("Tir en cours" if firing else "Tour adverse")
+	shot_button.text = "Tirer" if selected_shot.is_empty() else "Tirer " + selected_shot
+	shot_button.disabled = not can_act() or selected_shot.is_empty() or waiting
 
 func leave_room() -> void:
 	if firing:
