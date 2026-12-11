@@ -2,6 +2,8 @@ extends RefCounted
 
 const LETTERS = "ABCDEFGHIJKLMNO"
 const FLEET = [2, 2, 3, 4, 4, 7, 7, 8]
+const ROOM_FLEET = [2, 2, 3, 4, 4, 7, 8]
+const ROOM_SIZE = Vector2i(13, 13)
 const BONUS = ["Deux tours sautés", "Carré de 10 × 10", "Sonar", "Bouclier", "Tir en croix", "Bonus surprise"]
 const MALUS = ["Bisou à la mule", "Deux tours sautés", "Offrir destiné à la mule", "Indice à l’adversaire", "Zone interdite"]
 const DESCRIPTIONS = {
@@ -10,14 +12,25 @@ const DESCRIPTIONS = {
 }
 const SAVE_PATH = "user://partie.json"
 
+var competitive := false
+var board_size := Vector2i(15, 20)
+var letters := LETTERS
+var fleet_sizes: Array = FLEET
+var persistence := true
 var data: Dictionary
 var history: Array[Dictionary] = []
 var status := ""
 var error := false
 
-func _init(load_saved: bool = true) -> void:
+func _init(load_saved: bool = true, room_mode: bool = false) -> void:
+	competitive = room_mode
+	persistence = load_saved and not room_mode
+	if room_mode:
+		board_size = ROOM_SIZE
+		letters = LETTERS.substr(0, board_size.x)
+		fleet_sizes = ROOM_FLEET
 	data = fresh()
-	if not load_saved:
+	if not persistence:
 		return
 	if FileAccess.file_exists(SAVE_PATH):
 		restore(FileAccess.get_file_as_string(SAVE_PATH))
@@ -30,7 +43,7 @@ func team() -> Dictionary:
 	return {"players": [], "fleet": {}, "bonus": {}, "malus": {}, "shots": {}, "skip": 0, "shield": false, "blocked": ""}
 
 func fresh() -> Dictionary:
-	return {"teams": [team(), team()], "stage": "setup", "turn": 0, "log": [], "pending": []}
+	return {"teams": [team(), team()], "stage": "setup", "turn": 0, "log": [], "log_audience": [], "pending": []}
 
 func restore(raw: String) -> void:
 	var record = JSON.parse_string(raw)
@@ -38,6 +51,8 @@ func restore(raw: String) -> void:
 		data = record
 
 func save() -> void:
+	if not persistence:
+		return
 	var file = FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
 		file.store_string(JSON.stringify(data))
@@ -69,22 +84,22 @@ func fail(reason: String) -> bool:
 static func camp(index: int) -> String:
 	return "Équipe " + ["A", "B"][index]
 
-static func pos(cell: String) -> Vector2i:
+func pos(cell: String) -> Vector2i:
 	var text = cell.strip_edges().to_upper().replace(" ", "")
 	if text.length() < 2:
 		return Vector2i(-1, -1)
-	var x = LETTERS.find(text[0])
+	var x = letters.find(text[0])
 	var number = text.substr(1)
-	if x < 0 or not number.is_valid_int() or not range(1, 21).has(int(number)):
+	if x < 0 or not number.is_valid_int() or int(number) < 1 or int(number) > board_size.y:
 		return Vector2i(-1, -1)
 	return Vector2i(x, int(number) - 1)
 
-static func coords(point: Vector2i) -> String:
-	return LETTERS[point.x] + str(point.y + 1)
+func coords(point: Vector2i) -> String:
+	return letters[point.x] + str(point.y + 1)
 
-static func area(start: Vector2i, dimensions: Vector2i) -> Array:
+func area(start: Vector2i, dimensions: Vector2i) -> Array:
 	var positions = []
-	if start.x < 0 or start.y < 0 or start.x + dimensions.x > 15 or start.y + dimensions.y > 20:
+	if start.x < 0 or start.y < 0 or start.x + dimensions.x > board_size.x or start.y + dimensions.y > board_size.y:
 		return positions
 	for y in range(dimensions.y):
 		for x in range(dimensions.x):
@@ -126,12 +141,12 @@ func remove_player(index: int, player: String) -> void:
 	save()
 
 func footprint(kind: String, index: int, position: Vector2i, vertical: bool) -> Array:
-	var length = FLEET[index] if kind == "fleet" else 1
+	var length = fleet_sizes[index] if kind == "fleet" else 1
 	return area(position, Vector2i(1, length) if vertical else Vector2i(length, 1))
 
 func place(camp_index: int, kind: String, index: int, position: Vector2i, vertical: bool, owner: String) -> bool:
 	if position.x < 0:
-		return fail("Saisis une coordonnée de A1 à O20.")
+		return fail("Saisis une coordonnée de A1 à " + coords(board_size - Vector2i.ONE) + ".")
 	var positions = footprint(kind, index, position, vertical)
 	if positions.is_empty():
 		return fail("Le placement dépasse la carte.")
@@ -159,9 +174,12 @@ func remove(camp_index: int, kind: String, index: int) -> void:
 	status = "Placement retiré. Choisis sa nouvelle case."
 	save()
 
+func team_ready(current: Dictionary) -> bool:
+	return current.fleet.size() == fleet_sizes.size() and (competitive or (current.bonus.size() == BONUS.size() and current.malus.size() == MALUS.size()))
+
 func ready_to_start() -> bool:
 	for current in data.teams:
-		if current.fleet.size() != 8 or current.bonus.size() != 6 or current.malus.size() != 5:
+		if not team_ready(current):
 			return false
 	return true
 
@@ -172,8 +190,13 @@ func start() -> void:
 		record_event("La partie commence. L’équipe A joue en premier.")
 		save()
 
-func record_event(line: String) -> void:
+func record_event(line: String, audience: int = -1) -> void:
 	data.log.push_front(line)
+	if data.has("log_audience"):
+		data.log_audience.push_front(audience)
+	if competitive and data.log.size() > 250:
+		data.log.pop_back()
+		data.log_audience.pop_back()
 
 func next_turn() -> void:
 	var index = 1 - int(data.turn)
@@ -237,7 +260,7 @@ func can_fire(position: Vector2i) -> bool:
 	if data.stage != "play" or not data.pending.is_empty():
 		return false
 	if position.x < 0:
-		return fail("Saisis une coordonnée de A1 à O20.")
+		return fail("Saisis une coordonnée de A1 à " + coords(board_size - Vector2i.ONE) + ".")
 	var cell = coords(position)
 	var current = data.teams[int(data.turn)]
 	if data.teams[1 - int(data.turn)].shots.has(cell):
@@ -263,13 +286,14 @@ func cross_cells(center: Vector2i) -> Array:
 		return positions
 	for direction in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
 		var location = center + direction
-		if Rect2i(0, 0, 15, 20).has_point(location) and not shots.has(coords(location)):
+		if Rect2i(Vector2i.ZERO, board_size).has_point(location) and not shots.has(coords(location)):
 			positions.append(location)
 	return positions
 
 func shot_result(camp_index: int, cell: String) -> String:
 	var marker = data.teams[camp_index].shots.get(cell, "")
-	if marker == "hit" and sunk(camp_index, ship_at(camp_index, cell)):
+	var ship = ship_at(camp_index, cell) if marker == "hit" else {}
+	if not ship.is_empty() and sunk(camp_index, ship):
 		return "sunk"
 	return marker
 
@@ -326,8 +350,8 @@ func resolve(value: String) -> bool:
 			if not rows.is_empty() and int(value) not in rows:
 				return fail("Choisis une ligne proposée.")
 			result = "Aucune case de bateau intacte." if rows.is_empty() else "Indice pour " + camp(1 - turn) + " · ligne " + value + "."
-		if index == 4 and (value.length() != 1 or value not in LETTERS):
-			return fail("Choisis une colonne de A à O.")
+		if index == 4 and (value.length() != 1 or value not in letters):
+			return fail("Choisis une colonne de A à " + letters[-1] + ".")
 	checkpoint()
 	data.pending.pop_front()
 	if effect.kind == "bonus":
@@ -343,7 +367,8 @@ func resolve(value: String) -> bool:
 		if index == 4:
 			current.blocked = value
 	if not result.is_empty():
-		record_event(result)
+		var audience = (1 - turn if effect.kind == "malus" else turn) if competitive else -1
+		record_event(result, audience)
 		status = result
 	finish_action()
 	save()

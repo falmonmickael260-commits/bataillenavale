@@ -190,6 +190,12 @@ func refresh() -> void:
 	scroll.add_child(margin)
 	page = stack(margin, 12)
 	build_header()
+	var invite = panel(page, Color("#dce8df"), Color("#b5c8bb"), 10)
+	var online = stack(invite, 8, not narrow)
+	text(online, "Salon privé · 1 contre 1 ou 2 contre 2", 19, INK, SERIF)
+	if not narrow:
+		spacer(online)
+	button(online, "Jouer en ligne", open_room, true)
 	build_phase()
 	if game.data.stage != "setup":
 		build_fire_console()
@@ -237,9 +243,9 @@ func build_header() -> void:
 	caption.position = Vector2(17, 26) if narrow else Vector2(30, 28)
 	caption.add_theme_constant_override("separation", 8)
 	banner.add_child(caption)
-	text(caption, "MAÎTRE DU JEU", 11, Color("#f4cd90"), MONO)
+	text(caption, "SALON PRIVÉ · DUEL OU ÉQUIPES" if game.competitive else "MAÎTRE DU JEU", 11, Color("#f4cd90"), MONO)
 	text(caption, "Bataille navale", 31 if narrow else 52, Color("#fff6e3"), SERIF)
-	text(caption, "Grilles de A à O · Lignes 01 à 20", 11 if narrow else 13, Color("#e0ece9"), MONO)
+	text(caption, "Grilles de A à %s · Lignes 01 à %02d" % [game.letters[-1], game.board_size.y], 11 if narrow else 13, Color("#e0ece9"), MONO)
 
 func build_phase() -> void:
 	var phase = panel(page, Color("#dce8df"), Color("#b5c8bb"), 10)
@@ -425,7 +431,7 @@ func remove_item(index: int) -> void:
 	refresh()
 
 func preview_text(value: String, index: int) -> void:
-	hover_cell(Rules.pos(value), index)
+	hover_cell(game.pos(value), index)
 
 func hover_cell(cell: Vector2i, index: int) -> void:
 	if game.data.stage != "setup":
@@ -436,9 +442,9 @@ func hover_cell(cell: Vector2i, index: int) -> void:
 
 func select_cell(cell: Vector2i, index: int) -> void:
 	if game.data.stage == "setup":
-		submit_place(index, Rules.coords(cell))
+		submit_place(index, game.coords(cell))
 	else:
-		make_shot(Rules.coords(cell))
+		make_shot(game.coords(cell))
 
 func submit_place(index: int, value: String) -> void:
 	last_camp = index
@@ -448,7 +454,7 @@ func submit_place(index: int, value: String) -> void:
 	var field = card.find_child("Joueur", true, false)
 	if field and field.selected > 0:
 		owner = game.data.teams[index].players[field.selected - 1]
-	if game.place(index, editor.kind, editor.index, Rules.pos(value), editor.vertical, owner):
+	if game.place(index, editor.kind, editor.index, game.pos(value), editor.vertical, owner):
 		choose_empty(index)
 		refresh()
 	else:
@@ -508,7 +514,7 @@ func play_sound(stream: AudioStream) -> void:
 func make_shot(value: String) -> void:
 	if firing:
 		return
-	var position = Rules.pos(value)
+	var position = game.pos(value)
 	if not game.can_fire(position):
 		update_notice(main_notice)
 		return
@@ -525,7 +531,7 @@ func animate_attack(positions: Array, apply: Callable, cross: bool) -> void:
 		board.last_cells = []
 		board.queue_redraw()
 	if is_instance_valid(main_notice):
-		main_notice.text = "Tir en cours · " + Rules.coords(positions[0])
+		main_notice.text = "Tir en cours · " + game.coords(positions[0])
 		main_notice.add_theme_color_override("font_color", TEAL)
 	if narrow:
 		scroll.ensure_control_visible(chart)
@@ -539,9 +545,9 @@ func animate_attack(positions: Array, apply: Callable, cross: bool) -> void:
 		return
 	var results = []
 	for position in positions:
-		results.append(game.shot_result(target, Rules.coords(position)))
+		results.append(game.shot_result(target, game.coords(position)))
 	var title = "TIR EN CROIX · %d CASES" % positions.size() if cross else (
-		Rules.coords(positions[0]) + " · " + SHOT_TITLES.get(results[0], "TIR ENREGISTRÉ"))
+		game.coords(positions[0]) + " · " + SHOT_TITLES.get(results[0], "TIR ENREGISTRÉ"))
 	last_attack = {"title": title, "positions": positions, "actor": actor, "target": target}
 	var sound = BONUS_SOUND
 	if "sunk" in results or "hit" in results:
@@ -575,8 +581,8 @@ func build_effect(command: Control) -> void:
 		if index == 3:
 			entries = game.intact_rows(int(game.data.turn))
 		else:
-			for i in range(Rules.LETTERS.length()):
-				entries.append(Rules.LETTERS[i])
+			for i in range(game.letters.length()):
+				entries.append(game.letters[i])
 		if entries.is_empty():
 			button(actions, "Appliquer", resolve.bind(""), true)
 		else:
@@ -591,7 +597,7 @@ func resolve(value: String) -> void:
 		return
 	var effect = game.data.pending[0]
 	if effect.kind == "bonus" and int(effect.index) == 4:
-		var positions = game.cross_cells(Rules.pos(value))
+		var positions = game.cross_cells(game.pos(value))
 		if not positions.is_empty():
 			animate_attack(positions, game.resolve.bind(value), true)
 			return
@@ -625,13 +631,17 @@ func show_rules() -> void:
 	dialog.add_child(rule_scroll)
 	var body = stack(rule_scroll, 8)
 	body.size_flags_horizontal = SIZE_EXPAND_FILL
-	text(body, "Chaque équipe dicte ses placements et ses tirs. Le maître du jeu saisit tout. L’équipe A commence. La première à couler les huit bateaux adverses gagne.", 14, INK, SANS, true)
-	for type in ["bonus", "malus"]:
-		text(body, "Bonus" if type == "bonus" else "Malus", 22, TEAL, SERIF)
-		var entries = Rules.BONUS if type == "bonus" else Rules.MALUS
-		for i in range(entries.size()):
-			text(body, "%d. %s" % [i + 1, entries[i]], 14, INK)
-			text(body, Rules.DESCRIPTIONS[type][i], 13, MUTED, SANS, true)
+	var intro = "Chaque équipe dicte ses placements et ses tirs. Le maître du jeu saisit tout. L’équipe A commence. La première à couler les huit bateaux adverses gagne."
+	if game.competitive:
+		intro = "Grille de 13 × 13 et sept bateaux cachés par camp. Placez la flotte, puis chaque joueur clique sur Prêt. On tire une seule fois par tour : touché, coulé ou à l’eau, la main passe à l’autre camp. En 2 contre 2, les équipiers alternent à chaque prise de main. Coulez les sept bateaux adverses pour gagner."
+	text(body, intro, 14, INK, SANS, true)
+	if not game.competitive:
+		for type in ["bonus", "malus"]:
+			text(body, "Bonus" if type == "bonus" else "Malus", 22, TEAL, SERIF)
+			var entries = Rules.BONUS if type == "bonus" else Rules.MALUS
+			for i in range(entries.size()):
+				text(body, "%d. %s" % [i + 1, entries[i]], 14, INK)
+				text(body, Rules.DESCRIPTIONS[type][i], 13, MUTED, SANS, true)
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered(Vector2i(mini(560, int(size.x) - 25), mini(580, int(size.y) - 35)))
@@ -653,3 +663,6 @@ func confirm_reset() -> void:
 	)
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered()
+
+func open_room() -> void:
+	get_tree().change_scene_to_file("res://room.tscn")

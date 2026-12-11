@@ -18,6 +18,7 @@ var selection: Array = []
 var flight_cells: Array = []
 var impact_results: Array = []
 var flight_time := 0.0
+var masked_cells: Array = []
 var last_cells: Array = []
 
 func _ready() -> void:
@@ -32,7 +33,7 @@ func plot() -> Rect2:
 
 func cell_rect(cell: Vector2i) -> Rect2:
 	var grid = plot()
-	var step = grid.size / Vector2(15, 20)
+	var step = grid.size / Vector2(game.board_size)
 	return Rect2(grid.position + Vector2(cell) * step, step)
 
 func centered(text: String, center: Vector2, color: Color, font_size: int = 12) -> void:
@@ -43,7 +44,7 @@ func _draw() -> void:
 	if game == null:
 		return
 	var grid = plot()
-	var step = grid.size / Vector2(15, 20)
+	var step = grid.size / Vector2(game.board_size)
 	var target = game.data.teams[camp_index]
 	draw_style_box(_chart_surface(), Rect2(Vector2.ZERO, size))
 	draw_texture_rect(SEA, grid, false, Color(0.52, 0.72, 0.78, 0.69))
@@ -51,12 +52,12 @@ func _draw() -> void:
 	if revealed:
 		for ship in target.fleet.values():
 			draw_ship(ship)
-	for y in range(20):
-		for x in range(15):
+	for y in range(game.board_size.y):
+		for x in range(game.board_size.x):
 			var cell = Vector2i(x, y)
-			var key = Rules.coords(cell)
+			var key = game.coords(cell)
 			var tile = cell_rect(cell)
-			var marker = target.shots.get(key, "")
+			var marker = "" if key in masked_cells else game.shot_result(camp_index, key)
 			if marker.is_empty() and revealed:
 				var point = game.point_at(camp_index, key)
 				if not point.is_empty():
@@ -67,15 +68,15 @@ func _draw() -> void:
 				centered("X", tile.get_center() + Vector2(0, -minf(tile.size.y * 0.25, 4)), Color("#ffffff"), 10)
 			if not marker.is_empty():
 				draw_marker(marker, key, tile)
-	for x in range(16):
+	for x in range(game.board_size.x + 1):
 		var top = grid.position + Vector2(x * step.x, 0)
 		draw_line(top, top + Vector2(0, grid.size.y), Color("#a3cbc760") if x % 5 == 0 else Color("#91b7bb42"))
-		if x < 15:
-			centered(Rules.LETTERS[x], Vector2(top.x + step.x * 0.5, 13), accent if x == hover.x else INK, 10)
-	for y in range(21):
+		if x < game.board_size.x:
+			centered(game.letters[x], Vector2(top.x + step.x * 0.5, 13), accent if x == hover.x else INK, 10)
+	for y in range(game.board_size.y + 1):
 		var left = grid.position + Vector2(0, y * step.y)
 		draw_line(left, left + Vector2(grid.size.x, 0), Color("#a3cbc760") if y % 5 == 0 else Color("#91b7bb42"))
-		if y < 20:
+		if y < game.board_size.y:
 			centered("%02d" % (y + 1), Vector2(15, left.y + step.y * 0.5), accent if y == hover.y else INK, 10)
 	if hover.x >= 0 and interactive:
 		draw_rect(cell_rect(hover).grow(-1), accent, false, 1.5)
@@ -91,8 +92,8 @@ func _chart_surface() -> StyleBoxFlat:
 	return surface
 
 func draw_ship(ship: Dictionary) -> void:
-	var first = cell_rect(Rules.pos(ship.cells[0]))
-	var last = cell_rect(Rules.pos(ship.cells[-1]))
+	var first = cell_rect(game.pos(ship.cells[0]))
+	var last = cell_rect(game.pos(ship.cells[-1]))
 	var hull = first.merge(last).grow(-1)
 	var vertical = ship.orientation == "v"
 	var bounds = Vector2(hull.size.y, hull.size.x) if vertical else hull.size
@@ -107,9 +108,8 @@ func draw_marker(marker: String, cell: String, tile: Rect2) -> void:
 	var tint = Color("#9fc1cc")
 	var symbol = "·"
 	match marker:
-		"hit":
-			var hull = game.ship_at(camp_index, cell)
-			tint = Color("#ffc786") if game.sunk(camp_index, hull) else Color("#ff9990")
+		"hit", "sunk":
+			tint = Color("#ffc786") if marker == "sunk" else Color("#ff9990")
 			symbol = "×"
 		"bonus":
 			tint = Color("#acebb5")
@@ -139,7 +139,7 @@ func _gui_input(event: InputEvent) -> void:
 		var grid = plot()
 		var cell = Vector2i(-1, -1)
 		if grid.has_point(event.position):
-			cell = Vector2i((event.position - grid.position) / (grid.size / Vector2(15, 20)))
+			cell = Vector2i((event.position - grid.position) / (grid.size / Vector2(game.board_size)))
 		if event is InputEventMouseMotion and cell != hover:
 			hover = cell
 			cell_hovered.emit(cell)
