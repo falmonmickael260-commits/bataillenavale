@@ -305,7 +305,7 @@ func build_header(show_banner: bool = true) -> void:
 	var eyebrow := "SALON PRIVÉ · DUEL OU ÉQUIPES" if game.competitive else ("JEU EN LIGNE" if mobile_layout and not local_table_open else "MAÎTRE DU JEU")
 	text(caption, "DUEL · ÉQUIPES" if game.competitive and mobile_layout else eyebrow, 11, Color("#f4cd90"), MONO)
 	text(caption, "Bataille navale", 29 if mobile_layout else (31 if narrow else 52), Color("#fff6e3"), SERIF)
-	var dimensions := "13 × 13 · 7 bateaux" if mobile_layout and (game.competitive or not local_table_open) else "Grilles de A à %s · Lignes 01 à %02d" % [game.letters[-1], game.board_size.y]
+	var dimensions := "A1 à O20 · 8 bateaux" if mobile_layout and (game.competitive or not local_table_open) else "Grilles de A à %s · Lignes 01 à %02d" % [game.letters[-1], game.board_size.y]
 	text(caption, dimensions, 11 if narrow else 13, Color("#e0ece9"), MONO)
 
 func build_phase() -> void:

@@ -2,8 +2,6 @@ extends RefCounted
 
 const LETTERS = "ABCDEFGHIJKLMNO"
 const FLEET = [2, 2, 3, 4, 4, 7, 7, 8]
-const ROOM_FLEET = [2, 2, 3, 4, 4, 7, 8]
-const ROOM_SIZE = Vector2i(13, 13)
 const ROOM_CODE_LENGTH = 4
 const BONUS = ["Deux tours sautés", "Carré de 10 × 10", "Sonar", "Bouclier", "Tir en croix", "Bonus surprise"]
 const MALUS = ["Bisou à la mule", "Deux tours sautés", "Offrir destiné à la mule", "Indice à l’adversaire", "Zone interdite"]
@@ -26,10 +24,6 @@ var error := false
 func _init(load_saved: bool = true, room_mode: bool = false) -> void:
 	competitive = room_mode
 	persistence = load_saved and not room_mode
-	if room_mode:
-		board_size = ROOM_SIZE
-		letters = LETTERS.substr(0, board_size.x)
-		fleet_sizes = ROOM_FLEET
 	data = fresh()
 	if not persistence:
 		return
@@ -175,8 +169,42 @@ func remove(camp_index: int, kind: String, index: int) -> void:
 	status = "Placement retiré. Choisis sa nouvelle case."
 	save()
 
+func fill_remaining(camp_index: int, owner: String) -> bool:
+	var original: Dictionary = data.teams[camp_index]
+	var draft := original.duplicate(true)
+	var occupied := {}
+	for ship in draft.fleet.values():
+		for cell in ship.cells:
+			occupied[cell] = true
+	for kind in ["bonus", "malus"]:
+		for cell in draft[kind].values():
+			occupied[cell] = true
+	for kind in ["fleet", "bonus", "malus"]:
+		var count := fleet_sizes.size() if kind == "fleet" else (BONUS.size() if kind == "bonus" else MALUS.size())
+		for index in range(count - 1, -1, -1):
+			if draft[kind].has(str(index)):
+				continue
+			var candidates := []
+			for row in range(board_size.y):
+				for column in range(board_size.x):
+					for vertical in ([false, true] if kind == "fleet" else [false]):
+						var cells := footprint(kind, index, Vector2i(column, row), vertical)
+						if not cells.is_empty() and not cells.any(func(cell): return occupied.has(cell)):
+							candidates.append({"cells": cells, "orientation": "v" if vertical else "h", "owner": owner})
+			if candidates.is_empty():
+				return fail("Aucune place disponible. Déplace un élément puis réessaie.")
+			var placement: Dictionary = candidates.pick_random()
+			for cell in placement.cells:
+				occupied[cell] = true
+			draft[kind][str(index)] = placement if kind == "fleet" else placement.cells[0]
+	checkpoint()
+	data.teams[camp_index] = draft
+	status = "Les emplacements manquants ont été remplis."
+	save()
+	return true
+
 func team_ready(current: Dictionary) -> bool:
-	return current.fleet.size() == fleet_sizes.size() and (competitive or (current.bonus.size() == BONUS.size() and current.malus.size() == MALUS.size()))
+	return current.fleet.size() == fleet_sizes.size() and current.bonus.size() == BONUS.size() and current.malus.size() == MALUS.size()
 
 func ready_to_start() -> bool:
 	for current in data.teams:

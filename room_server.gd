@@ -243,30 +243,40 @@ func handle(id: int, req: Dictionary, now: int) -> void:
 		return
 	var ok := false
 	g.status = ""
-	if action in ["place", "remove", "ready"]:
+	if action in ["place", "remove", "ready", "auto"]:
 		if g.data.stage != "setup":
 			send_error(id, "Les placements sont terminés.")
 			return
 		if action == "ready":
 			if not g.team_ready(g.data.teams[team]):
-				send_error(id, "Place les sept bateaux avant de te déclarer prêt.")
+				send_error(id, "Place les huit bateaux, les six bonus et les cinq malus avant de te déclarer prêt.")
 				return
 			seat.ready = not seat.ready
 			maybe_start(room)
 			ok = true
+		elif seat.ready:
+			send_error(id, "Annule ton statut Prêt pour modifier le camp.")
+			return
+		elif action == "auto":
+			ok = g.fill_remaining(team, str(seat.name))
 		else:
+			var kind := clean_text(req, "kind", 5)
+			if kind not in ["fleet", "bonus", "malus"]:
+				send_error(id, "Choisis un bateau, un bonus ou un malus.")
+				return
+			var limit: int = g.fleet_sizes.size() if kind == "fleet" else (Rules.BONUS.size() if kind == "bonus" else Rules.MALUS.size())
 			var key = req.get("index")
-			if not (key is float or key is int) or key < 0 or key >= g.fleet_sizes.size() or int(key) != key:
-				send_error(id, "Ce bateau n’existe pas.")
+			if not (key is float or key is int) or key < 0 or key >= limit or int(key) != key:
+				send_error(id, "Cet élément n’existe pas.")
 				return
 			if action == "place":
-				ok = g.place(team, "fleet", int(key), g.pos(clean_text(req, "cell", 5)), req.get("vertical", false) == true, str(seat.name))
-			else:
-				g.remove(team, "fleet", int(key))
+				ok = g.place(team, kind, int(key), g.pos(clean_text(req, "cell", 5)), bool(req.get("vertical", false)), str(seat.name))
+			elif g.data.teams[team][kind].has(str(int(key))):
+				g.remove(team, kind, int(key))
 				ok = true
-			if ok:
-				clear_team_ready(room, team)
-	elif action == "fire":
+		if ok and action != "ready":
+			clear_team_ready(room, team)
+	elif action in ["fire", "resolve"]:
 		if g.data.stage != "play":
 			send_error(id, "La partie n’est pas en cours.")
 			return
@@ -274,15 +284,37 @@ func handle(id: int, req: Dictionary, now: int) -> void:
 			send_error(id, "La partie est en pause tant qu’un joueur manque.")
 			return
 		var turn := int(g.data.turn)
-		if int(p.seat) != captain(room, turn):
+		if int(p.seat) != active_seat(room):
 			send_error(id, "Ce n’est pas à toi de jouer.")
 			return
-		var cell: Vector2i = g.pos(clean_text(req, "cell", 5))
-		ok = g.fire(cell)
+		var positions := []
+		var cross := false
+		if action == "fire" and g.data.pending.is_empty():
+			var cell: Vector2i = g.pos(clean_text(req, "cell", 5))
+			ok = g.fire(cell)
+			if ok:
+				positions = [cell]
+		elif action == "resolve" and not g.data.pending.is_empty():
+			var effect: Dictionary = g.data.pending[0]
+			var value := clean_text(req, "value", 8).to_upper()
+			cross = effect.kind == "bonus" and int(effect.index) == 4
+			if cross:
+				positions = g.cross_cells(g.pos(value))
+			ok = g.resolve(value)
+		else:
+			send_error(id, "Un tir ou un effet est déjà en cours.")
+			return
 		if ok:
-			var target: String = g.coords(cell)
-			room.attack = {"rev": int(room.rev) + 1, "actor": turn, "cells": [target], "results": [g.shot_result(1 - turn, target)], "cross": false}
-			room.rotation[turn] = int(room.rotation[turn]) + 1
+			if not positions.is_empty():
+				var cells := []
+				var results := []
+				for position in positions:
+					var target: String = g.coords(position)
+					cells.append(target)
+					results.append(g.shot_result(1 - turn, target))
+				room.attack = {"rev": int(room.rev) + 1, "actor": turn, "cells": cells, "results": results, "cross": cross}
+			if g.data.pending.is_empty():
+				room.rotation[turn] = int(room.rotation[turn]) + 1
 	else:
 		send_error(id, "Action inconnue.")
 		return
@@ -291,9 +323,17 @@ func handle(id: int, req: Dictionary, now: int) -> void:
 		return
 	room.last = now
 	room.rev += 1
-	if action in ["place", "remove"] and not g.status.is_empty():
+	if action in ["place", "remove", "auto"] and not g.status.is_empty():
 		send(id, {"type": "notice", "reason": g.status})
 	broadcast(room)
+
+func active_seat(room: Dictionary) -> int:
+	var turn := int(room.game.data.turn)
+	if not room.game.data.pending.is_empty():
+		var effect: Dictionary = room.game.data.pending[0]
+		if effect.kind == "malus" and int(effect.index) == 4:
+			return captain(room, 1 - turn)
+	return captain(room, turn)
 
 func broadcast(room: Dictionary) -> void:
 	for i in range(room.seats.size()):
@@ -309,7 +349,7 @@ func snapshot(room: Dictionary, i: int) -> void:
 	var counts := []
 	for camp in range(2):
 		var part: Dictionary = view.teams[camp]
-		counts.append({"afloat": g.afloat(camp), "fleet": part.fleet.size()})
+		counts.append({"afloat": g.afloat(camp), "fleet": part.fleet.size(), "bonus": part.bonus.size(), "malus": part.malus.size()})
 		for cell in part.shots.keys():
 			part.shots[cell] = g.shot_result(camp, cell)
 		if camp != team:
@@ -317,14 +357,17 @@ func snapshot(room: Dictionary, i: int) -> void:
 			part.bonus = {}
 			part.malus = {}
 	view.log = []
+	view["latest_hint"] = ""
 	view.erase("log_audience")
 	for log_i in range(g.data.log.size()):
 		if int(g.data.log_audience[log_i]) in [-1, team]:
 			view.log.append(g.data.log[log_i])
+			if view.latest_hint.is_empty() and int(g.data.log_audience[log_i]) == team:
+				view.latest_hint = g.data.log[log_i]
 	var players := []
 	for j in range(room.seats.size()):
 		var seat: Dictionary = room.seats[j]
 		players.append({"name": seat.name, "team": seat.team, "connected": int(seat.peer) > 0, "ready": seat.ready})
 	send(int(recipient.peer), {"type": "state", "rev": room.rev, "code": room.code, "team_limit": room.team_limit, "teams_ready": [team_is_ready(room, 0), team_is_ready(room, 1)],
-		"full": all_connected(room), "active": captain(room, int(g.data.turn)), "self_ready": recipient.ready, "seat": i, "team": team,
+		"full": all_connected(room), "active": active_seat(room), "self_ready": recipient.ready, "seat": i, "team": team,
 		"players": players, "counts": counts, "game": view, "attack": room.attack})

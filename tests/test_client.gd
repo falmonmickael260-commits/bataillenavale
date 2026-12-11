@@ -59,7 +59,7 @@ func exercise() -> void:
 		visible_width(a.page, 320)
 		visible_width(b.page, 390)
 	a.nickname = "Test Hôte"
-	a.lobby_mode = 1
+	a.lobby_mode = 0
 	a.join_or_create(true)
 	if not await wait_for(func(): return not a.room_state.is_empty(), "Le bouton Créer ouvre un salon."):
 		quit(1)
@@ -71,7 +71,7 @@ func exercise() -> void:
 	if not await wait_for(func(): return a.room_state.full and not b.room_state.is_empty(), "Le code de salon synchronise les deux écrans."):
 		quit(1)
 		return
-	check(a.game.board_size == Vector2i(13, 13) and a.charts.size() == 2, "Les cartes 13 × 13 doivent être disponibles.")
+	check(a.game.board_size == Vector2i(15, 20) and a.charts.size() == 2, "Les cartes 15 × 20 doivent être disponibles.")
 	if test_mobile:
 		await process_frame
 		await process_frame
@@ -87,7 +87,7 @@ func exercise() -> void:
 		a.page.find_child("TournerBateau", true, false).pressed.emit()
 	for client in [a, b]:
 		var camp: int = client.local_team()
-		for row in range(1, 8):
+		for row in range(1, 9):
 			check(int(client.editors[camp].index) == row - 1, "Le bouton Placer passe automatiquement au prochain bateau.")
 			if test_mobile:
 				client.room_click(Vector2i(0, row - 1), camp)
@@ -96,6 +96,10 @@ func exercise() -> void:
 			if not await wait_for(func(): return not client.waiting and client.game.data.teams[camp].fleet.size() == row, "Le bateau doit apparaître sur l’écran de son équipe."):
 				quit(1)
 				return
+		client.send_room("auto")
+		if not await wait_for(func(): return not client.waiting and client.game.team_ready(client.game.data.teams[camp]), "Le placement rapide complète les bonus et malus."):
+			quit(1)
+			return
 		client.send_room("ready")
 		await wait_for(func(): return not client.waiting, "Le bouton Prêt doit revenir du serveur.")
 	if not await wait_for(func(): return a.room_state.teams_ready.all(func(value): return value), "Les deux camps sont prêts."):
@@ -127,5 +131,5 @@ func exercise() -> void:
 	if not failed:
 		print("Écrans Godot : création, placement, tir B3 et main passée à l’adversaire.")
 		if test_mobile:
-			print("Mobile 320 × 510 et 390 × 740 : placement des 7 bateaux, rotation, Prêt et tir sur un écran fixe, aucun débordement.")
+			print("Mobile 320 × 510 et 390 × 740 : placement des 8 bateaux, rotation, Prêt et tir sur un écran fixe, aucun débordement.")
 	quit(1 if failed else 0)

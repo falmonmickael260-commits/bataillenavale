@@ -11,7 +11,7 @@ import tempfile
 import websockets
 
 ROOT = Path(__file__).resolve().parents[1]
-FLEET = (2, 2, 3, 4, 4, 7, 8)
+FLEET = (2, 2, 3, 4, 4, 7, 7, 8)
 
 
 class Player:
@@ -70,7 +70,7 @@ async def prepare(uri, mode):
     session = await host.receive("session")
     assert len(session["code"]) == 4 and len(session["token"]) == 48
     await sync([host], 0)
-    await host.error("ready", "sept bateaux", rev=host.state["rev"])
+    await host.error("ready", "huit bateaux", rev=host.state["rev"])
     for i, p in enumerate(players[1:], 1):
         if i == 1:
             await p.error("join", "quatre caractères", name="B1", code=session["code"] + "ZZ", team="B")
@@ -85,15 +85,20 @@ async def prepare(uri, mode):
         await outsider.error("join", "complet", name="En trop", code=session["code"])
     finally:
         await outsider.socket.close()
-    await host.error("place", "A1 à M13", rev=host.state["rev"], index=0, cell="N1")
-    await host.error("place", "A1 à M13", rev=host.state["rev"], index=0, cell="A14")
-    await host.error("place", "dépasse", rev=host.state["rev"], index=6, cell="M13")
+    await host.error("place", "A1 à O20", rev=host.state["rev"], kind="fleet", index=0, cell="P1")
+    await host.error("place", "A1 à O20", rev=host.state["rev"], kind="fleet", index=0, cell="A21")
+    await host.error("place", "dépasse", rev=host.state["rev"], kind="fleet", index=7, cell="O20")
     for p in players[:2]:
         for row in range(1, len(FLEET) + 1):
-            await action(players, p, "place", index=row - 1, cell=f"A{row}")
-        assert p.state["counts"][p.state["team"]]["fleet"] == 7
-        await p.error("place", "occupée", rev=p.state["rev"], index=1, cell="A1")
-    await host.error("specials", "inconnue", rev=host.state["rev"])
+            await action(players, p, "place", kind="fleet", index=row - 1, cell=f"A{row}")
+        assert p.state["counts"][p.state["team"]]["fleet"] == 8
+        await p.error("place", "occupée", rev=p.state["rev"], kind="fleet", index=1, cell="A1")
+        for i in range(6):
+            await action(players, p, "place", kind="bonus", index=i, cell=f"{chr(65+i)}10")
+        for i in range(5):
+            await action(players, p, "place", kind="malus", index=i, cell=f"{chr(65+i)}11")
+        await action(players, p, "remove", kind="bonus", index=5)
+        await action(players, p, "place", kind="bonus", index=5, cell="F10")
     for p in players[:-1]:
         await action(players, p, "ready")
         assert host.state["game"]["stage"] == "setup"
@@ -159,7 +164,7 @@ async def test_teams(uri):
 
         await action(players, d, "fire", cell="L12")
         targets = [f"{chr(65+c)}{i}" for i, length in enumerate(FLEET, 1) for c in range(length)]
-        safe = iter(f"{col}{row}" for col in "HIJKL" for row in range(8, 14)
+        safe = iter(f"{col}{row}" for col in "HIJKL" for row in range(12, 21)
                     if f"{col}{row}" not in {"L12", "L13"})
         for cell in targets:
             if cell in a.state["game"]["teams"][1]["shots"]:
@@ -172,12 +177,71 @@ async def test_teams(uri):
         assert a.state["game"]["turn"] == 0 and d.state["counts"][1]["afloat"] == 0
     finally:
         await asyncio.gather(*(p.socket.close() for p in players))
-    print("2 contre 2 : prêt automatique, rotation, flotte secrète, reconnexion et victoire sans bonus.", flush=True)
+    print("2 contre 2 : prêt automatique, rotation, flotte secrète, reconnexion et victoire.", flush=True)
+
+
+async def test_effects(uri):
+    players = await prepare(uri, "1v1")
+    a, b = players
+    safe = iter(f"{letter}{row}" for row in range(13, 21) for letter in "HIJKLMNOP" if letter != "P")
+    async def give_a_turn():
+        while a.state["game"]["turn"] == 1:
+            await action(players, b, "fire", cell=next(safe))
+    try:
+        await action(players, a, "fire", cell="A10")
+        assert a.state["active"] == 0
+        await action(players, a, "resolve")
+        assert a.state["active"] == 0
+        await action(players, a, "fire", cell="B10")
+        await action(players, a, "resolve", value="A2")
+        assert "Case bonus révélée" in a.state["game"]["latest_hint"]
+        assert b.state["game"]["latest_hint"] == ""
+        await action(players, a, "fire", cell="C10")
+        await action(players, a, "resolve", value="A1")
+        assert "Sonar" in a.state["game"]["latest_hint"]
+        await give_a_turn()
+        await action(players, a, "fire", cell="D10")
+        await action(players, a, "resolve")
+        await give_a_turn()
+        await action(players, a, "fire", cell="A11")
+        assert not a.state["game"]["pending"]
+        await give_a_turn()
+        await action(players, a, "fire", cell="E10")
+        await action(players, a, "resolve", value="L6")
+        assert a.state["attack"]["cross"] and len(a.state["attack"]["cells"]) == 5
+        await give_a_turn()
+        await action(players, a, "fire", cell="D11")
+        await action(players, a, "resolve", value="1")
+        assert "ligne 1" in b.state["game"]["latest_hint"]
+        assert "ligne 1" not in a.state["game"]["latest_hint"]
+        await give_a_turn()
+        await action(players, a, "fire", cell="E11")
+        assert a.state["active"] == 1
+        await a.error("resolve", "pas à toi", rev=a.state["rev"], value="A")
+        await action(players, b, "resolve", value="A")
+        await give_a_turn()
+        await a.error("fire", "interdite", rev=a.state["rev"], cell="A20")
+        await action(players, a, "fire", cell="B11")
+        await action(players, a, "resolve")
+        for _ in range(2):
+            await action(players, b, "fire", cell=next(safe))
+            assert a.state["game"]["turn"] == 1
+        await give_a_turn()
+        await action(players, a, "fire", cell="C11")
+        await action(players, a, "resolve")
+        await give_a_turn()
+        await action(players, a, "fire", cell="F10")
+        assert a.state["attack"]["results"] == ["surprise"]
+        assert 0 <= a.state["game"]["pending"][0]["index"] < 5
+    finally:
+        await asyncio.gather(*(p.socket.close() for p in players))
+    print("Bonus, malus, indices privés, tir en croix, zone interdite et surprise validés.", flush=True)
 
 
 async def run(uri):
     await test_duel(uri)
     await test_teams(uri)
+    await test_effects(uri)
 
 
 if __name__ == "__main__":

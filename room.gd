@@ -133,7 +133,7 @@ func join_or_create(create: bool) -> void:
 		write_session()
 	retry_count = 0
 	connect_room({"action": "create" if create else "join", "name": nickname,
-		"mode": ["2v2", "1v1"][lobby_mode], "code": code_field.strip_edges().to_upper(), "team": ["", "A", "B"][preferred_team]})
+		"mode": ["1v1", "2v2"][lobby_mode], "code": code_field.strip_edges().to_upper(), "team": ["", "A", "B"][preferred_team]})
 
 func receive(message: Dictionary) -> void:
 	match str(message.get("type")):
@@ -175,7 +175,7 @@ func read_view(message: Dictionary) -> void:
 	game.data = message.game
 	if advance_placement:
 		advance_placement = false
-		choose_room_element()
+		choose_room_element(true)
 	refresh()
 
 func play_room_attack(message: Dictionary, attack: Dictionary) -> void:
@@ -210,6 +210,8 @@ func play_room_attack(message: Dictionary, attack: Dictionary) -> void:
 		queued_view = {}
 		read_view(latest)
 	else:
+		if mobile_layout and can_act():
+			active_board = 1 - local_team()
 		refresh()
 
 func send_room(action: String, payload: Dictionary = {}) -> void:
@@ -275,9 +277,9 @@ func refresh() -> void:
 	build_header(room_state.is_empty() or not mobile_layout)
 	if not mobile_layout or room_state.is_empty():
 		var navigation = stack(page, 8, not narrow)
-		button(navigation, "← Accueil" if mobile_layout else "← Retour au mode arbitre", leave_room)
+		button(navigation, "Mode arbitre", leave_room)
 		if not room_state.is_empty():
-			text(navigation, "13 × 13 · 7 BATEAUX PAR CAMP", 11, TEAL, MONO)
+			text(navigation, "A1 À O20 · 8 BATEAUX PAR CAMP", 11, TEAL, MONO)
 	if not hint.is_empty():
 		text(page, hint, 13, COPPER, SANS, true)
 	if room_state.is_empty():
@@ -298,7 +300,7 @@ func refresh() -> void:
 		var boards = stack(page, 13, not narrow)
 		for index in range(2):
 			build_room_camp(boards, index)
-		text(page, "X Bateau     × Touché     · À l’eau", 12, MUTED, MONO, true)
+		text(page, "X Bateau    + Bonus    − Malus    ✦ Surprise    × Touché    · À l’eau", 12, MUTED, MONO, true)
 		if game.data.stage != "setup":
 			build_log()
 	scroll.set_deferred("scroll_vertical", scroll_position)
@@ -322,12 +324,16 @@ func build_fixed_match() -> void:
 	var code_label = text(top, "Code " + str(room_state.code), 19, TEAL, MONO, true)
 	code_label.size_flags_horizontal = SIZE_EXPAND_FILL
 	button(top, "Copier", copy_room_code)
+	var journal = button(top, "Infos", show_room_info)
+	journal.tooltip_text = "Équipes et journal de bord"
 	sound_button = button(top, sound_caption(), toggle_sound)
 	sound_button.custom_minimum_size.x = 48
 	sound_button.tooltip_text = "Activer ou couper le son"
 	var note := stage_caption(stage, connected)
 	var message = text(page, note, 16, TEAL if connected else COPPER, SANS, true)
 	message.name = "EtatSalon"
+	if stage == "play" and not game.data.get("latest_hint", "").is_empty():
+		text(page, game.data.latest_hint, 12, TEAL, SANS, true)
 	if stage == "setup":
 		build_fixed_placement()
 	else:
@@ -353,6 +359,8 @@ func build_fixed_match() -> void:
 		build_fixed_ready(footer)
 	elif stage == "finished":
 		button(footer, "Nouveau salon", back_to_lobby, true).size_flags_horizontal = SIZE_EXPAND_FILL
+	elif not game.data.pending.is_empty():
+		build_room_effect(footer, true)
 	else:
 		build_fixed_fire(footer)
 
@@ -366,12 +374,16 @@ func stage_caption(stage: String, connected: bool) -> String:
 		for player in room_state.players:
 			if player.connected:
 				online += 1
-		return "Place tes bateaux · %d/%d connectés" % [online, int(room_state.team_limit) * 2]
+		return "%s · %d/%d connectés" % [Rules.camp(local_team()), online, int(room_state.team_limit) * 2]
 	if stage == "finished":
 		return Rules.camp(int(game.data.turn)) + " remporte la partie !"
 	if not room_state.full:
 		return "Partie en pause · un joueur est déconnecté"
-	var turn := "À toi de jouer" if can_act() else "Tour adverse"
+	if not game.data.pending.is_empty():
+		var effect: Dictionary = game.data.pending[0]
+		var effect_title: String = (Rules.BONUS if effect.kind == "bonus" else Rules.MALUS)[int(effect.index)]
+		return effect_title + (" · À toi" if can_act() else " · " + active_name())
+	var turn := "À toi de jouer" if can_act() else "Au tour de " + active_name()
 	if int(room_state.get("team_limit", 1)) == 2 and int(game.data.turn) == local_team() and not can_act():
 		turn = "Tour de ton coéquipier"
 	return turn if last_attack.is_empty() else str(last_attack.title) + "  ·  " + turn
@@ -380,34 +392,38 @@ func build_fixed_placement() -> void:
 	var camp := local_team()
 	var current: Dictionary = game.data.teams[camp]
 	var editor: Dictionary = editors[camp]
-	var row = stack(page, 7, true)
-	var labels := []
-	for i in range(game.fleet_sizes.size()):
-		var ship := "%d · %d cases" % [i + 1, game.fleet_sizes[i]]
-		labels.append(ship + (" ✓" if current.fleet.has(str(i)) else ""))
-	var select = options(row, labels, int(editor.index))
-	select.name = "ChoixBateau"
-	select.tooltip_text = "Choisir un des sept bateaux"
-	select.size_flags_stretch_ratio = 1.3
-	select.item_selected.connect(func(index):
-		editor.index = index
-		var placement = current.fleet.get(str(index))
-		if placement != null:
-			editor.vertical = placement.orientation == "v"
-		refresh())
-	var direction = button(row, "↻ Vertical" if editor.vertical else "↻ Horizontal", func():
-		editor.vertical = not editor.vertical
-		refresh())
-	direction.name = "TournerBateau"
-	direction.tooltip_text = "Changer l’orientation du bateau"
+	var groups := stack(page, 4, true)
+	for kind in KINDS:
+		var label: String = {"fleet":"Flotte", "bonus":"Bonus", "malus":"Malus"}[kind]
+		var control = button(groups, "%s %d/%d" % [label, current[kind].size(), placement_list(kind).size()], func():
+			editor.kind = kind
+			choose_room_element()
+			refresh()
+		)
+		control.add_theme_font_size_override("font_size", 12)
+		control.size_flags_horizontal = SIZE_EXPAND_FILL
+		control.toggle_mode = true
+		control.set_pressed_no_signal(editor.kind == kind)
+		control.add_theme_stylebox_override("pressed", style(Color("#bddcce"), TEAL, 11, 6))
+	var row = stack(page, 6, true)
+	build_asset_picker(row, current, editor)
+	if editor.kind == "fleet":
+		var direction = button(row, "↻ Vertical" if editor.vertical else "↻ Horizontal", func():
+			editor.vertical = not editor.vertical
+			refresh())
+		direction.name = "TournerBateau"
+		direction.disabled = room_state.self_ready
 
 func build_fixed_ready(footer: Control) -> void:
-	var camp := local_team()
-	var current: Dictionary = game.data.teams[camp]
-	var editor: Dictionary = editors[camp]
-	text(footer, "%d/7 placés" % current.fleet.size(), 16, TEAL, MONO, true).size_flags_horizontal = SIZE_EXPAND_FILL
-	if current.fleet.has(str(editor.index)) and not room_state.self_ready:
-		button(footer, "Retirer", func(): send_room("remove", {"index": editor.index}))
+	var current: Dictionary = game.data.teams[local_team()]
+	var editor: Dictionary = editors[local_team()]
+	var editable := not bool(room_state.self_ready)
+	if editable and current[editor.kind].has(str(editor.index)):
+		button(footer, "Retirer", remove_room_item)
+	if editable and not game.team_ready(current):
+		var quick = button(footer, "Remplir le reste", func(): send_room("auto"))
+		quick.size_flags_horizontal = SIZE_EXPAND_FILL
+		quick.disabled = waiting
 	var ready_button = button(footer, "Annuler prêt" if room_state.self_ready else "Prêt", func(): send_room("ready"), true)
 	ready_button.name = "BoutonPret"
 	ready_button.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -445,7 +461,7 @@ func back_to_lobby() -> void:
 func build_lobby() -> void:
 	var card = panel(page)
 	text(card, "Jouer entre amis" if mobile_layout else "Crée ou rejoins un salon", 28 if mobile_layout else 25, INK, SERIF, true)
-	text(card, "Crée une partie ou saisis le code d’un ami." if mobile_layout else "Duel 1 contre 1 ou match 2 contre 2. Chaque équipe place ses sept bateaux en secret.", 16 if mobile_layout else 14, MUTED, SANS, true)
+	text(card, "Crée une partie ou saisis le code d’un ami." if mobile_layout else "Duel 1 contre 1 ou match 2 contre 2. Chaque équipe prépare sa flotte avec ses bonus et malus.", 16 if mobile_layout else 14, MUTED, SANS, true)
 	var identity = stack(card, 6, not narrow)
 	var name_input = line(identity, "Ton pseudo", nickname)
 	name_input.max_length = 24
@@ -453,7 +469,7 @@ func build_lobby() -> void:
 	var team_input = options(identity, ["Équipe automatique", "Équipe A", "Équipe B"], preferred_team)
 	team_input.item_selected.connect(func(value): preferred_team = value)
 	var create_row = stack(card, 6, not narrow)
-	var mode = options(create_row, ["Match · 2 contre 2", "Duel · 1 contre 1"], lobby_mode)
+	var mode = options(create_row, ["Duel · 1 contre 1", "Équipes · 2 contre 2"], lobby_mode)
 	mode.item_selected.connect(func(value): lobby_mode = value)
 	var create_button = button(create_row, "Créer un salon", join_or_create.bind(true), true)
 	create_button.disabled = waiting
@@ -512,70 +528,83 @@ func copy_room_code() -> void:
 	else:
 		DisplayServer.clipboard_set(str(room_state.code))
 
+func placement_list(kind: String) -> Array:
+	return game.fleet_sizes if kind == "fleet" else (Rules.BONUS if kind == "bonus" else Rules.MALUS)
+
+func build_asset_picker(parent: Control, current: Dictionary, editor: Dictionary) -> void:
+	var labels := []
+	var items := placement_list(editor.kind)
+	for index in range(items.size()):
+		var name := "Bateau %d · %d cases" % [index + 1, items[index]] if editor.kind == "fleet" else str(items[index])
+		var item = current[editor.kind].get(str(index))
+		if item != null:
+			name += " · " + str(item.cells[0] if editor.kind == "fleet" else item)
+		labels.append(name)
+	var asset = options(parent, labels, int(editor.index))
+	asset.name = "ChoixBateau"
+	asset.size_flags_stretch_ratio = 2.0
+	asset.item_selected.connect(func(index):
+		editor.index = index
+		var placement = current[editor.kind].get(str(index))
+		if editor.kind == "fleet" and placement != null:
+			editor.vertical = placement.orientation == "v"
+		refresh()
+	)
+
 func build_setup() -> void:
 	var camp := local_team()
 	var current: Dictionary = game.data.teams[camp]
 	var editor: Dictionary = editors[camp]
 	var card = panel(page)
-	text(card, "Place tes bateaux" if mobile_layout else "Prépare ta flotte", 23, INK, SERIF)
-	text(card, "Choisis le bateau, puis touche sa première case." if mobile_layout else "Choisis un bateau et son orientation, puis clique sur ta carte ou saisis sa première case.", 13, MUTED, SANS, true)
-	var selector = stack(card, 6, not mobile_layout)
-	var labels := []
-	for i in range(game.fleet_sizes.size()):
-		var name := "Bateau %d · %d cases" % [i + 1, game.fleet_sizes[i]]
-		var item = current.fleet.get(str(i))
-		if item != null:
-			name += " ✓ " + str(item.cells[0])
-		labels.append(name)
-	var asset = options(selector, labels, int(editor.index))
-	asset.size_flags_stretch_ratio = 2.0
-	asset.item_selected.connect(func(index):
-		editor.index = index
-		var placement = current.fleet.get(str(index))
-		if placement != null:
-			editor.vertical = placement.orientation == "v"
+	text(card, "Prépare ta flotte", 23, INK, SERIF)
+	text(card, "Choisis l’élément puis clique sur ta carte ou saisis sa case.", 13, MUTED, SANS, true)
+	var selector = stack(card, 6, true)
+	var category = options(selector, ["Flotte", "Bonus", "Malus"], KINDS.find(editor.kind))
+	category.item_selected.connect(func(index):
+		editor.kind = KINDS[index]
+		choose_room_element()
 		refresh()
 	)
-	if mobile_layout:
-		var touch_actions = stack(card, 8, true)
-		var orientation = options(touch_actions, ["Horizontal", "Vertical"], 1 if editor.vertical else 0)
-		orientation.item_selected.connect(func(index): editor.vertical = index == 1)
-		if current.fleet.has(str(editor.index)):
-			button(touch_actions, "Retirer", func(): send_room("remove", {"index": editor.index}))
-		return
-	var actions = stack(card, 6, not narrow)
-	var row = stack(actions, 6, true) if narrow else actions
+	build_asset_picker(selector, current, editor)
+	var row = stack(card, 6, true)
 	var cell = line(row, "Ex. B3")
 	cell.max_length = 5
 	cell.text_changed.connect(func(value): room_hover(game.pos(value), camp))
-	var direction = options(row, ["Horizontal →", "Vertical ↓"], 1 if editor.vertical else 0)
-	direction.item_selected.connect(func(index):
-		editor.vertical = index == 1
-		room_hover(game.pos(cell.text), camp)
-	)
-	var place_row = stack(actions, 6, true) if narrow else actions
-	button(place_row, "Placer", func(): room_place(cell.text), true)
+	if editor.kind == "fleet":
+		var direction = options(row, ["Horizontal", "Vertical"], 1 if editor.vertical else 0)
+		direction.item_selected.connect(func(index): editor.vertical = index == 1)
+	button(row, "Placer", func(): room_place(cell.text), true).disabled = room_state.self_ready
 	cell.text_submitted.connect(room_place)
-	if current.fleet.has(str(editor.index)):
-		button(place_row, "Retirer", func(): send_room("remove", {"index": editor.index}))
-	var ready_button = button(card, "Je ne suis plus prêt" if room_state.self_ready else "Prêt", func(): send_room("ready"), true)
-	ready_button.disabled = not game.team_ready(current)
-	text(card, "Quand tous les joueurs ont cliqué sur Prêt, la partie démarre automatiquement.", 12, MUTED, SANS, true)
+	var controls = stack(card, 6, true)
+	build_fixed_ready(controls)
 
-func choose_room_element() -> void:
+func choose_room_element(continue_categories: bool = false) -> void:
 	if room_state.is_empty():
 		return
 	var camp := local_team()
 	var editor: Dictionary = editors[camp]
-	editor.index = 0
-	for i in range(game.fleet_sizes.size()):
-		if not game.data.teams[camp].fleet.has(str(i)):
-			editor.index = i
+	var fields: Dictionary = game.data.teams[camp]
+	for offset in range(KINDS.size()):
+		var kind: String = KINDS[(KINDS.find(editor.kind) + offset) % KINDS.size()]
+		# An explicit category remains selected so an existing item can be moved.
+		if offset > 0 and not continue_categories:
 			break
+		for i in range(placement_list(kind).size()):
+			if not fields[kind].has(str(i)):
+				editor.kind = kind
+				editor.index = i
+				return
+	editor.index = mini(int(editor.index), placement_list(editor.kind).size() - 1)
 
 func room_place(cell: String) -> void:
+	if room_state.self_ready:
+		return
 	var editor: Dictionary = editors[local_team()]
-	send_room("place", {"index": editor.index, "vertical": editor.vertical, "cell": cell})
+	send_room("place", {"kind": editor.kind, "index": editor.index, "vertical": editor.vertical, "cell": cell})
+
+func remove_room_item() -> void:
+	var editor: Dictionary = editors[local_team()]
+	send_room("remove", {"kind": editor.kind, "index": editor.index})
 
 func can_act() -> bool:
 	return bool(room_state.get("full", false)) and int(room_state.get("seat", -1)) == int(room_state.get("active", -2)) and not firing
@@ -586,7 +615,7 @@ func build_combat() -> void:
 		text(card, last_attack.title, 19, INK, MONO, true)
 	if game.data.stage == "finished":
 		text(card, Rules.camp(int(game.data.turn)) + " remporte la partie", 25, TEAL, SERIF, true)
-		text(card, "Les sept bateaux adverses ont été coulés.", 13, MUTED)
+		text(card, "Les huit bateaux adverses ont été coulés.", 13, MUTED)
 		return
 	if not room_state.full:
 		text(card, "Partie en pause : attends la reconnexion du joueur.", 16, COPPER, SANS, true)
@@ -596,6 +625,9 @@ func build_combat() -> void:
 		var active: Dictionary = room_state.players[who]
 		var title := "À toi de jouer" if can_act() else "Au tour de " + str(active.name)
 		text(card, title, 24, TEAL, SERIF, true)
+	if not game.data.pending.is_empty():
+		build_room_effect(card, false)
+		return
 	if can_act() and not mobile_layout:
 		var actions = stack(card, 7, true)
 		var shot = line(actions, "Coordonnée · B3")
@@ -605,7 +637,7 @@ func build_combat() -> void:
 		text(card, "Clique aussi directement sur la grille adverse.", 12, MUTED)
 
 func room_fire(cell: String) -> void:
-	if can_act():
+	if can_act() and game.data.pending.is_empty():
 		send_room("fire", {"cell": cell})
 
 func build_room_camp(parent: Control, index: int) -> void:
@@ -645,6 +677,15 @@ func room_click(cell: Vector2i, index: int) -> void:
 	if game.data.stage == "setup" and index == local_team():
 		room_place(game.coords(cell))
 	elif index != local_team() and can_act():
+		if not game.data.pending.is_empty():
+			if effect_uses_grid():
+				selected_shot = game.coords(cell)
+				var effect_index := int(game.data.pending[0].index)
+				var side := 10 if effect_index == 1 else (3 if effect_index == 2 else 1)
+				charts[index].selection = game.area(cell, Vector2i(side, side))
+				charts[index].queue_redraw()
+				update_shot_button()
+			return
 		if mobile_layout:
 			var target: String = game.coords(cell)
 			if game.data.teams[index].shots.has(target):
@@ -662,7 +703,7 @@ func room_hover(cell: Vector2i, index: int) -> void:
 	if game.data.stage != "setup" or index != local_team() or charts.size() <= index:
 		return
 	var editor: Dictionary = editors[index]
-	charts[index].selection = game.footprint("fleet", editor.index, cell, editor.vertical)
+	charts[index].selection = game.footprint(editor.kind, editor.index, cell, editor.vertical)
 	charts[index].queue_redraw()
 
 func build_board_tabs() -> void:
@@ -689,10 +730,107 @@ func update_shot_button() -> void:
 	if not is_instance_valid(shot_hint) or not is_instance_valid(shot_button):
 		return
 	shot_hint.text = ("Choisis une case" if selected_shot.is_empty() else "Cible : " + selected_shot) if can_act() else ("Tir en cours" if firing else "Tour adverse")
-	shot_button.text = "Tirer" if selected_shot.is_empty() else "Tirer " + selected_shot
+	if not game.data.pending.is_empty():
+		shot_button.text = "Appliquer" if selected_shot.is_empty() else "Valider " + selected_shot
+	else:
+		shot_button.text = "Tirer" if selected_shot.is_empty() else "Tirer " + selected_shot
 	shot_button.disabled = not can_act() or selected_shot.is_empty() or waiting
 
 func leave_room() -> void:
 	if firing:
 		return
 	get_tree().change_scene_to_file("res://main.tscn")
+
+func active_name() -> String:
+	var active := int(room_state.get("active", -1))
+	return str(room_state.players[active].name) if active >= 0 and active < room_state.players.size() else "autre camp"
+
+func effect_uses_grid() -> bool:
+	return not game.data.pending.is_empty() and game.data.pending[0].kind == "bonus" and int(game.data.pending[0].index) in [1, 2, 4]
+
+func build_room_effect(parent: Control, touch: bool) -> void:
+	var effect: Dictionary = game.data.pending[0]
+	var index := int(effect.index)
+	if not touch:
+		text(parent, (Rules.BONUS if effect.kind == "bonus" else Rules.MALUS)[index], 19, TEAL, SERIF)
+	if not can_act():
+		text(parent, "Effet en cours · " + active_name(), 13, MUTED, SANS, true)
+		return
+	if touch and effect_uses_grid():
+		shot_hint = text(parent, "", 13, MUTED, SANS, true)
+		shot_hint.size_flags_horizontal = SIZE_EXPAND_FILL
+		shot_button = button(parent, "Appliquer", func(): submit_effect(selected_shot), true)
+		update_shot_button()
+		if selected_shot.is_empty():
+			shot_hint.text = "Choisis le centre sur la carte" if index == 4 else "Touche le coin supérieur gauche"
+		return
+	if not touch:
+		text(parent, Rules.DESCRIPTIONS[effect.kind][index], 13, MUTED, SANS, true)
+	var row = parent if touch else stack(parent, 5, true)
+	if effect_uses_grid():
+		var coord_field = line(row, "Case centrale" if index == 4 else "Coin du carré", selected_shot)
+		coord_field.max_length = 5
+		button(row, "Appliquer", func(): submit_effect(coord_field.text), true)
+		coord_field.text_submitted.connect(submit_effect)
+		return
+	var values := []
+	if effect.kind == "malus" and index == 3:
+		values = game.intact_rows(local_team())
+	elif effect.kind == "malus" and index == 4:
+		for letter in game.letters:
+			values.append(letter)
+	if not values.is_empty():
+		var choice = options(row, values)
+		choice.tooltip_text = "Ligne à révéler" if index == 3 else "Colonne interdite"
+		button(row, "Valider", func(): submit_effect(str(values[choice.selected])), true)
+	else:
+		button(row, "Appliquer", submit_effect.bind(""), true).size_flags_horizontal = SIZE_EXPAND_FILL
+
+func submit_effect(value: String) -> void:
+	if can_act():
+		send_room("resolve", {"value": value})
+		if waiting:
+			selected_shot = ""
+			update_shot_button()
+
+func show_room_info() -> void:
+	if firing:
+		return
+	var dialog := AcceptDialog.new()
+	dialog.title = "Équipage et journal"
+	dialog.ok_button_text = "Fermer"
+	add_child(dialog)
+	var scrollbox := ScrollContainer.new()
+	scrollbox.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scrollbox)
+	var body = stack(scrollbox, 8)
+	body.size_flags_horizontal = SIZE_EXPAND_FILL
+	text(body, "%d contre %d · %s" % [room_state.team_limit, room_state.team_limit, Rules.camp(local_team())], 20, TEAL, SERIF, true)
+	for index in range(2):
+		text(body, Rules.camp(index), 16, INK, SERIF)
+		for player in room_state.players:
+			if int(player.team) == index:
+				text(body, player.name + (" · prêt" if player.ready else "") + (" · hors ligne" if not player.connected else ""), 13, MUTED, SANS, true)
+	if not game.data.latest_hint.is_empty():
+		text(body, game.data.latest_hint, 15, TEAL, SANS, true)
+	for event in game.data.log:
+		text(body, event, 13, MUTED, SANS, true)
+	button(body, "Quitter le salon", confirm_leave_room)
+	button(body, "Règles du jeu", func():
+		dialog.queue_free()
+		show_rules()
+	)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(mini(475, int(size.x) - 25), mini(510, int(size.y) - 35)))
+
+func confirm_leave_room() -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Quitter le salon ?"
+	dialog.dialog_text = "Si la partie est en cours, les autres joueurs devront créer un nouveau salon."
+	dialog.ok_button_text = "Quitter"
+	dialog.cancel_button_text = "Rester"
+	add_child(dialog)
+	dialog.confirmed.connect(back_to_lobby)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()

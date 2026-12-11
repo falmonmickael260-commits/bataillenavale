@@ -33,8 +33,10 @@ func _ready() -> void:
 func plot() -> Rect2:
 	var canvas := Rect2(31, 26, maxf(1, size.x - 42), maxf(1, size.y - 36))
 	if fixed_square:
-		var side := minf(canvas.size.x, canvas.size.y)
-		return Rect2(canvas.get_center() - Vector2.ONE * side * 0.5, Vector2.ONE * side)
+		var dimensions := Vector2(game.board_size)
+		var fit := minf(canvas.size.x / dimensions.x, canvas.size.y / dimensions.y)
+		var footprint := dimensions * fit
+		return Rect2(canvas.get_center() - footprint * 0.5, footprint)
 	return canvas
 
 func cell_rect(cell: Vector2i) -> Rect2:
